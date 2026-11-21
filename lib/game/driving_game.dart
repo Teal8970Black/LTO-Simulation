@@ -20,7 +20,7 @@ class Pseudo3DTiledSimulator extends FlameGame
     with HasKeyboardHandlerComponents {
   @override
   Future<void> onLoad() async {
-    add(Mode7TiledWorld());
+    add(LTODrivingSim());
   }
 }
 
@@ -64,7 +64,7 @@ class WorldProp {
   });
 }
 
-class Mode7TiledWorld extends PositionComponent with KeyboardHandler {
+class LTODrivingSim extends PositionComponent with KeyboardHandler {
   static const double tileSize = 64.0;
   static const double texTileSize = 32.0;
 
