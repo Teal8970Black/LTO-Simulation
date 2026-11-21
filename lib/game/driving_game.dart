@@ -788,6 +788,11 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
 
   // This function places flat 2D images (buildings, trees, traffic lights, pedestrians)
   // onto the 3D ground so they shrink in the distance and grow as you drive closer.
+  // How it works:
+	// 1. Relative Position (forwardDist & lateralDist): Uses trigonometry (cos and sin) to calculate how far ahead of the car and how far left/right of the car each object is. Objects behind the camera (forwardDist <= 20) are ignored.
+	// 2. Perspective Scaling: Calculates scale = focalLength / forwardDist. As forwardDist gets smaller (closer to you), scale gets larger.
+	// 3. Painter's Algorithm (renderList.sort): Sorts all visible objects from farthest to closest. Drawing distant buildings first and close buildings last ensures close objects properly overlap objects behind them.
+
   void drawWorldObjects25D(Canvas canvas, double width, double height) {
     final double horizonY = height * horizon;
     const double camFollowDist = 36.0;
@@ -903,6 +908,8 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
     }
   }
 
+  // drawHUD: Draws the dark translucent box in the top-left corner displaying your formatted speed (000)
+  // and gear (D, R, or N). Speed turns orange if isOffRoad is true.
   void drawHUD(Canvas canvas) {
     final bgRect = RRect.fromRectAndRadius(
       const Rect.fromLTWH(24, 24, 175, 76),
@@ -939,6 +946,8 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
     gearPainter.paint(canvas, const Offset(115, 46));
   }
 
+  // drawMiniMap: Stamps the pre-baked _miniMapPicture in the top-right corner,
+  // then draws a live red dot for your car and a yellow line showing which direction you are facing.
   void drawMiniMap(Canvas canvas, double width) {
     final double left = width - miniMapSize - 24;
     const double top = 24;
