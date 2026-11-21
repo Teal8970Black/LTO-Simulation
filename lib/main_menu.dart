@@ -67,6 +67,16 @@ class MainMenu extends StatelessWidget {
 
                     _menuButton(
                       context,
+                      text: "Tutorial",
+                      icon: Icons.menu_book,
+                      color: Colors.purple,
+                      onPressed: () {},
+                    ),
+
+                    const SizedBox(height: 15),
+
+                    _menuButton(
+                      context,
                       text: "TRAFFIC SIGNS",
                       icon: Icons.menu_book,
                       color: Colors.blue,
