@@ -1,4 +1,5 @@
 import 'dart:math';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -35,37 +36,61 @@ class PlayerCar {
 
   /// Handles both WASD and Arrow keys for driving
   bool handleKeyEvent(Set<LogicalKeyboardKey> keysPressed) {
-    _keyUp = keysPressed.contains(LogicalKeyboardKey.keyW) ||
+    _keyUp =
+        keysPressed.contains(LogicalKeyboardKey.keyW) ||
         keysPressed.contains(LogicalKeyboardKey.arrowUp);
-    _keyDown = keysPressed.contains(LogicalKeyboardKey.keyS) ||
+    _keyDown =
+        keysPressed.contains(LogicalKeyboardKey.keyS) ||
         keysPressed.contains(LogicalKeyboardKey.arrowDown);
-    _keyLeft = keysPressed.contains(LogicalKeyboardKey.keyA) ||
+    _keyLeft =
+        keysPressed.contains(LogicalKeyboardKey.keyA) ||
         keysPressed.contains(LogicalKeyboardKey.arrowLeft);
-    _keyRight = keysPressed.contains(LogicalKeyboardKey.keyD) ||
+    _keyRight =
+        keysPressed.contains(LogicalKeyboardKey.keyD) ||
         keysPressed.contains(LogicalKeyboardKey.arrowRight);
     return true;
   }
 
-  /// Places the car onto the first valid road tile on map load
+  /// Helper to check if a tile is part of a drivable road
+  bool _isRoadTile(TileType t) {
+    return t == TileType.asphalt ||
+        t == TileType.centerLineH ||
+        t == TileType.centerLineV ||
+        t == TileType.laneLineH ||
+        t == TileType.laneLineV ||
+        t == TileType.intersection ||
+        t == TileType.crosswalkH ||
+        t == TileType.crosswalkV;
+  }
+
+  /// Places the car onto the road nearest to the bottom-right corner of the map
   void spawnOnRoad({
     required List<List<TileType>> worldGrid,
     required int mapRows,
     required int mapCols,
     required double tileSize,
   }) {
-    for (int r = 0; r < mapRows; r++) {
-      for (int c = 0; c < mapCols; c++) {
-        final t = worldGrid[r][c];
-        if (t == TileType.asphalt ||
-            t == TileType.centerLineH ||
-            t == TileType.centerLineV) {
-          x = (c + 2) * tileSize + (tileSize / 2);
-          y = (r + 2) * tileSize + (tileSize / 2);
-          if (r + 4 < mapRows && worldGrid[r + 4][c + 2] != TileType.grass) {
-            angle = pi / 2;
+    for (int r = mapRows - 1; r >= 0; r--) {
+      for (int c = mapCols - 1; c >= 0; c--) {
+        if (_isRoadTile(worldGrid[r][c])) {
+          // Step 1 tile inward (up/left) from the outer curb so the car is centered in the lane
+          final int spawnCol = max(0, c - 1);
+          final int spawnRow = max(0, r - 1);
+
+          x = spawnCol * tileSize + (tileSize / 2);
+          y = spawnRow * tileSize + (tileSize / 2);
+
+          // Automatically face along the road (north = -pi/2, west = pi)
+          if (spawnRow - 3 >= 0 &&
+              _isRoadTile(worldGrid[spawnRow - 3][spawnCol])) {
+            angle = -pi / 2; // Facing North (up the vertical road)
+          } else if (spawnCol - 3 >= 0 &&
+              _isRoadTile(worldGrid[spawnRow][spawnCol - 3])) {
+            angle = pi; // Facing West (left along the horizontal road)
           } else {
-            angle = 0.0;
+            angle = -pi / 2;
           }
+
           speed = 0.0;
           return;
         }
