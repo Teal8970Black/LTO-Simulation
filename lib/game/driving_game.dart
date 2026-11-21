@@ -16,14 +16,21 @@ import 'car.dart';
 import 'npc.dart';
 import 'traffic_light.dart';
 
-class Pseudo3DTiledSimulator extends FlameGame
+
+//this inherits functionalities inside FlameGame (e.g. Updating the game,Rendering Objects, managing components, handling the game lifecycle)
+class Pseudo3DTiledSimulator extends FlameGame 
     with HasKeyboardHandlerComponents {
+    //with HasKeyboardHandlerComponents is a mixin that allows a class to acquire additional functionability without inheriting from other class.
+    // It enables keyboard-handler support for game components. Basically it tell it to listn for keyboard presses.
   @override
-  Future<void> onLoad() async {
+  Future<void> onLoad() async { //onload is a lifecycle method called it runs once and adds the actual world into the game.
     add(LTODrivingSim());
   }
 }
 
+//We used enum to define a fixed set of values to prevent typos like "asphlat"
+//Its a strict list of ground types. The game needs to distinguish between defferent map surfaces
+//The code will later check these values to determine vehichle behavior and other placements.
 enum TileType {
   grass,
   asphalt,
@@ -35,6 +42,7 @@ enum TileType {
   sidewalk,
 }
 
+//Same here. It Identifies objects placed in the game
 enum PropKind {
   trafficLight,
   house,
@@ -46,12 +54,15 @@ enum PropKind {
   tree,
 }
 
+
+//This is a container holding the exact world X & Y coordinates, size, and type of a signle building, tree or traffic light.
+//later to be called when placing structures. (reusable)
 class WorldProp {
-  final double worldX;
-  final double worldY;
-  final PropKind kind;
-  final double worldWidth;
-  final double worldHeight;
+  final double worldX; //Horizontal Posiiton of an object
+  final double worldY; //Vertical Posiiton of an object
+  final PropKind kind; //Type of Object
+  final double worldWidth; //Object's world width
+  final double worldHeight; //Object's world height
   final bool isHorizontalRoad;
 
   WorldProp({
@@ -64,38 +75,53 @@ class WorldProp {
   });
 }
 
+
+//Responsible for the actual game. Also uses KeyboardHandler to recieve keyboard input (With the Help of AI)
+//It extends PositionComponent meaning it is a flame component that has a position, size and other component-related functionality
 class LTODrivingSim extends PositionComponent with KeyboardHandler {
-  static const double tileSize = 64.0;
-  static const double texTileSize = 32.0;
 
-  int mapCols = 120;
+  // defines the map of the game
+  static const double tileSize = 64.0; //each tile occupies 64x64 units in the world.
+  static const double texTileSize = 32.0; //Each tile is represented by a 32x32 texture when creating the ground image
+
+  //num of columns and rows
+  int mapCols = 120; 
   int mapRows = 120;
+
   late List<List<TileType>> worldGrid;
+  //Stores the actual tile information
+  //It's a 2D list, each cell represents one tile
+  //By accessing it with worldGrid[row][column] using a for loop, you can set each tile to be grass, aspahlt, intersection, etc.
 
-  final List<WorldProp> worldProps = [];
-  final Map<PropKind, ui.Image> _propSprites = {};
+  final List<WorldProp> worldProps = []; //stores the objects placed in the game.
+  final Map<PropKind, ui.Image> _propSprites = {}; //stores the visual image or sprite of that object
 
-  final PlayerCar playerCar = PlayerCar();
-  final NpcManager _npcManager = NpcManager();
-  double _signalTimer = 0.0;
+  final PlayerCar playerCar = PlayerCar(); // imported from the car.dart
+  final NpcManager _npcManager = NpcManager(); //imported from the npc.dart
+  double _signalTimer = 0.0; //tracks the elapse time for the traffic light
 
   ui.Image? _worldTexture;
   ui.Picture? _miniMapPicture;
   static const double miniMapSize = 150.0;
 
-  static const double horizon = 0.44;
-  static const double cameraHeight = 118.0;
-  static const double focalLength = 290.0;
+  // this sets up the camera perspective which helps for making it pseudo-3d
+  static const double horizon = 0.44; //determines whe ethe sky ends and the ground begins.
+  static const double cameraHeight = 118.0; // the camera height from the car
+  static const double focalLength = 290.0; //controls the perspecive and apparent object size
 
+  //This runs 5 setup steps in order when LTODrivingSim is loaded
   @override
   Future<void> onLoad() async {
-    await _loadStructureSprites();
-    await _npcManager.bakeWalkingSprites();
-    await loadTiledMap();
-    await _bakeWorldTexture();
-    _bakeMiniMap();
+    await _loadStructureSprites(); //loads the images for the structures
+    await _npcManager.bakeWalkingSprites(); //prepares pedestrian graphics
+    await loadTiledMap(); //read the tiled map and converts its information into the game's internal grid
+    await _bakeWorldTexture(); //creates the ground texture used by the psuedo-3d rendering system
+    _bakeMiniMap(); //creates minimap image.
   }
 
+  //this function obtains the graphics for the structures
+  //For example in the line 125, It will store the created visual image of the house from HouseSpirtes dart file and stores it in the sprite dictionary under the key PropKind.house
+  //This will be useful later when rendering the game, the code retrieves the correct image based on the object's type
   Future<void> _loadStructureSprites() async {
     _propSprites[PropKind.house] = await HouseSprites.createClassicHouse();
     _propSprites[PropKind.tree] = await HouseSprites.createTree();
@@ -106,48 +132,61 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
     _propSprites[PropKind.hotel] = await BuildingSprites.createHotel();
   }
 
+
+  //This function will help the code convert the tiled map into something that flutter will understand
   Future<void> loadTiledMap() async {
     final String tmxString = await rootBundle.loadString(
       'assets/tiles/city_map.tmx',
-    );
-    final XmlDocument document = XmlDocument.parse(tmxString);
-    final XmlElement mapElement = document.findElements('map').first;
+    );//The .tmx file is an XML-based map format and flutter loads that text asset from asset and reads it as text (loadString)
+
+    final XmlDocument document = XmlDocument.parse(tmxString); //this converts the text into an XML Document that drt can inspect
+    final XmlElement mapElement = document.findElements('map').first; //finds the map element inside the XML docu  
     mapCols = int.parse(mapElement.getAttribute('width')!);
     mapRows = int.parse(mapElement.getAttribute('height')!);
+
+    //creates the 2D array. 
+    //It will initially fills every cell with grass. Then, later will be repalcing with actual tiles.
     worldGrid = List.generate(
       mapRows,
       (_) => List.filled(mapCols, TileType.grass),
     );
     final XmlElement layerElement = mapElement.findElements('layer').first;
     final XmlElement dataElement = layerElement.findElements('data').first;
-    final String csvText = dataElement.innerText.trim();
+    final String csvText = dataElement.innerText.trim(); //first trimming it
     final List<int> gids = csvText
-        .split(',')
-        .map((s) => int.tryParse(s.trim()) ?? 0)
+        .split(',') //then separates the numbers with comma
+        .map((s) => int.tryParse(s.trim()) ?? 0) //removes unnecessary spaces, and converts text into integers (uses 0 if conversion fails)
         .toList();
 
+    // Then it will convert the GIDs into TileTypes using this nested loop
+    // outer loop goes through every row, and inner loop goes through each cols
     for (int r = 0; r < mapRows; r++) {
       for (int c = 0; c < mapCols; c++) {
         final int index = r * mapCols + c;
         if (index < gids.length) {
           final int fullGid = gids[index];
-          final bool isRotated90 = (fullGid & 0x20000000) != 0;
-          final int rawGid = fullGid & 0x1FFFFFFF;
+          final bool isRotated90 = (fullGid & 0x20000000) != 0; 
+          final int rawGid = fullGid & 0x1FFFFFFF;         
           TileType type = _mapTileGidToType(rawGid);
           if (isRotated90 && type == TileType.crosswalkV) {
             type = TileType.crosswalkH;
           }
           worldGrid[r][c] = type;
+          // lines 191-195 converts the tile ID into the game's TileType
         }
       }
     }
 
+
+    // After the map is read, this reads custom objects placed in tiled
+    // autmatically places traffic lights, and if no custom buildings were found, it will automatically generates structures
     final bool hasCustomBuildings = _loadPropsFromTiledObjects(mapElement);
     _autoPlaceTrafficLightsAtCrosswalks();
     if (!hasCustomBuildings) {
       _autoPopulateBuildingsAndTrees();
     }
 
+    // Tells NPCManager from npc.dart to spawn 35 pedestriands using the sidewalk info
     _npcManager.spawnOnSidewalks(
       worldGrid: worldGrid,
       mapRows: mapRows,
@@ -156,6 +195,7 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
       count: 35,
     );
 
+    // Tells the playerCar from car.dart to spawn the car on the road
     playerCar.spawnOnRoad(
       worldGrid: worldGrid,
       mapRows: mapRows,
@@ -164,6 +204,10 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
     );
   }
 
+  // This function checks the object layer of tiled map.
+  // It loops through objects and examines their type or class
+  // If an object has house, it creates or adds a WorldProp representing a house
+  // with the same applies to shops, hospitaks, schools, apartments, trees, and traffic lights
   bool _loadPropsFromTiledObjects(XmlElement mapElement) {
     bool foundBuildings = false;
     for (final group in mapElement.findElements('objectgroup')) {
@@ -273,6 +317,8 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
     return foundBuildings;
   }
 
+  // This name of this function explains what it does
+  // It automatically generates buildings and trees (will fix soon)
   void _autoPopulateBuildingsAndTrees() {
     final rand = Random(42);
     for (int r = 5; r < mapRows - 5; r += 7) {
@@ -367,6 +413,8 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
     }
   }
 
+  // This function scans the Map for sidewalk tiles near crosswalks (will fix soon)
+  // It inspects the grid and places traffic light poles at sidewalk corners next to crosswalks
   void _autoPlaceTrafficLightsAtCrosswalks() {
     for (int r = 1; r < mapRows - 1; r++) {
       for (int c = 1; c < mapCols - 1; c++) {
@@ -404,6 +452,7 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
     }
   }
 
+  // this switch statement checks the value of gid and returns the corresponding tile type (will fix later).
   TileType _mapTileGidToType(int gid) {
     switch (gid) {
       case 1:
@@ -424,6 +473,9 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
     }
   }
 
+  // This section of the code is important for pseudo-3d since this will create the illusion. (explained at README)
+  // _bakeWorldTexture() loops through worldGrid, draws every green grass tile, gray asphalt road, yellow center line,
+  // and white crosswalk stripe onto that giant sticker, and saves it as one single image (_worldTexture).
   Future _bakeWorldTexture() async {
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
@@ -531,6 +583,8 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
     );
   }
 
+  // This functions also does the exact same thing at a tiny scale
+  // It 
   void _bakeMiniMap() {
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
@@ -563,11 +617,16 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
     _miniMapPicture = recorder.endRecording();
   }
 
+
+  // this Section handles and detects which keys are currently pressed.
+  // onKeyEvent: Forwards any pressed keyboard keys straight to playerCar.handleKeyEvent(...)
   @override
   bool onKeyEvent(KeyEvent event, Set<LogicalKeyboardKey> keysPressed) {
     return playerCar.handleKeyEvent(keysPressed.cast<LogicalKeyboardKey>());
   }
 
+  // getTileAtWorld(wx, wy) converts pixel coordinates (like x = 640) into grid coordinates (col = 10) by dividing by tileSize (64.0).
+  // In other words, it Identifies the tile under the player 
   TileType getTileAtWorld(double wx, double wy) {
     final int col = (wx / tileSize).floor();
     final int row = (wy / tileSize).floor();
@@ -576,12 +635,14 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
     }
     return worldGrid[row][col];
   }
-
+  // Checks if the tile directly under your car is grass or sidewalk (a Getter).
   bool get isOffRoad {
     final tile = getTileAtWorld(playerCar.x, playerCar.y);
     return tile == TileType.grass || tile == TileType.sidewalk;
   }
 
+  // dt (delta time) it represents the amount of time (in seconds) that has passed since the previous update.
+  // It advances the traffic light timer (_signalTimer), tells _npcManager to move pedestrians, and tells playerCar to move.
   @override
   void update(double dt) {
     super.update(dt);
@@ -602,11 +663,20 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
     );
   }
 
+//======================================================================================================================
+//======================================================================================================================
+//======================================================================================================================
+  // This section of the code draws everything (Made with AI)
+
+  // The first function is the main rendering function that is responsible for drawing the game on the screen.
+  // Flame Repeatedly calls this function to draw the curretn state of the game
   @override
   void render(Canvas canvas) {
     super.render(canvas);
+
     final width = findGame()!.size.x;
     final height = findGame()!.size.y;
+
     drawSky(canvas, width, height);
     drawTexturedMode7Ground(canvas, width, height);
     drawWorldObjects25D(canvas, width, height);
@@ -620,11 +690,18 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
     drawMiniMap(canvas, width);
   }
 
+  // draws the sky
   void drawSky(Canvas canvas, double width, double height) {
     final skyPaint = Paint()..color = const Color(0xFF65B8FF);
     canvas.drawRect(Rect.fromLTWH(0, 0, width, height * horizon), skyPaint);
   }
 
+  // The main function that creates the Psuedo-3D perspective road illusion
+  // How it works:
+	// 1. It slices the bottom half of the screen into 160 horizontal strips from the horizon down to the bottom edge.
+	// 2. Strips near the horizon represent ground far away (zoomed out, showing a wide slice of the map).
+	// 3. Strips near the bottom represent ground close to your bumper (zoomed in, showing a narrow slice of the map).
+	// 4. canvas.drawVertices(...) stretches the appropriate piece of _worldTexture across each strip using your GPU, creating a fast 3D floor.
   void drawTexturedMode7Ground(Canvas canvas, double width, double height) {
     if (_worldTexture == null) return;
     final double horizonY = height * horizon;
@@ -708,6 +785,9 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
     canvas.drawVertices(vertices, BlendMode.srcOver, paint);
   }
 
+
+  // This function places flat 2D images (buildings, trees, traffic lights, pedestrians)
+  // onto the 3D ground so they shrink in the distance and grow as you drive closer.
   void drawWorldObjects25D(Canvas canvas, double width, double height) {
     final double horizonY = height * horizon;
     const double camFollowDist = 36.0;
