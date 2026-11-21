@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'screens/game_screen.dart';
+import 'screens/tutorial.dart';
 
 class MainMenu extends StatelessWidget {
   const MainMenu({super.key});
@@ -70,7 +71,13 @@ class MainMenu extends StatelessWidget {
                       text: "Tutorial",
                       icon: Icons.menu_book,
                       color: Colors.purple,
-                      onPressed: () {},
+                      onPressed: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (context) => const SimpleSlideshow(),
+                          )
+                        );
+                      },
                     ),
 
                     const SizedBox(height: 15),
