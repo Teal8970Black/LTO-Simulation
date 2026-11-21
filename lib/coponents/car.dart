@@ -2,7 +2,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import 'driving_game.dart';
+import '../game/driving_game.dart';
 
 class PlayerCar {
   // Position, orientation, and velocity

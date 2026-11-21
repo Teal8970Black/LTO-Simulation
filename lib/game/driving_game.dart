@@ -12,9 +12,9 @@ import 'package:xml/xml.dart';
 import '../structures/buildings.dart';
 import '../structures/houses.dart';
 import '../structures/shops.dart';
-import 'car.dart';
-import 'npc.dart';
-import 'traffic_light.dart';
+import '../coponents/car.dart';
+import '../coponents/npc.dart';
+import '../coponents/traffic_light.dart';
 
 
 //this inherits functionalities inside FlameGame (e.g. Updating the game,Rendering Objects, managing components, handling the game lifecycle)
