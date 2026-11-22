@@ -52,6 +52,7 @@ enum PropKind {
   apartment,
   hospital,
   school,
+  schoolSmall,
   hotel,
   tree,
 }
@@ -135,6 +136,8 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
     _propSprites[PropKind.apartment] = await BuildingSprites.createApartment();
     _propSprites[PropKind.hospital] = await BuildingSprites.createHospital();
     _propSprites[PropKind.school] = await BuildingSprites.createSchool();
+    _propSprites[PropKind.schoolSmall] =
+        await BuildingSprites.createSmallSchool();
     _propSprites[PropKind.hotel] = await BuildingSprites.createHotel();
   }
 
@@ -207,9 +210,8 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
     }
 
     // After the map is read, this reads custom objects placed in tiled
-    // autmatically places traffic lights, and if no custom buildings were found, it will automatically generates structures
+    // if no custom buildings were found, it will automatically generate structures
     final bool hasCustomBuildings = _loadPropsFromTiledObjects(mapElement);
-    // _autoPlaceTrafficLightsAtCrosswalks();
     if (!hasCustomBuildings) {
       _autoPopulateBuildingsAndTrees();
     }
@@ -235,7 +237,7 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
   // This function checks the object layer of tiled map.
   // It loops through objects and examines their type or class
   // If an object has house, it creates or adds a WorldProp representing a house
-  // with the same applies to shops, hospitaks, schools, apartments, trees, and traffic lights
+  // with the same applies to shops, hospitals, schools, apartments, trees, and traffic lights
   bool _loadPropsFromTiledObjects(XmlElement mapElement) {
     bool foundBuildings = false;
     for (final group in mapElement.findElements('objectgroup')) {
@@ -251,7 +253,6 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
             double.tryParse(obj.getAttribute('height') ?? '0') ?? 0;
         final double centerX = ox + ow * 0.5;
         final double centerY = oy + oh * 0.5;
-
         if (rawType.contains('house')) {
           foundBuildings = true;
           worldProps.add(
@@ -281,8 +282,21 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
               worldX: centerX,
               worldY: centerY,
               kind: PropKind.hospital,
-              worldWidth: 350,
-              worldHeight: 350,
+              worldWidth: 580,
+              worldHeight: 340,
+            ),
+          );
+
+        } else if (rawType.contains('school_small') ||
+            rawType.contains('small_school')) {
+          foundBuildings = true;
+          worldProps.add(
+            WorldProp(
+              worldX: centerX,
+              worldY: centerY,
+              kind: PropKind.schoolSmall,
+              worldWidth: 280,
+              worldHeight: 210,
             ),
           );
         } else if (rawType.contains('school')) {
@@ -292,8 +306,8 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
               worldX: centerX,
               worldY: centerY,
               kind: PropKind.school,
-              worldWidth: 370,
-              worldHeight: 260,
+              worldWidth: 340,
+              worldHeight: 390,
             ),
           );
         } else if (rawType.contains('hotel')) {
@@ -303,8 +317,8 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
               worldX: centerX,
               worldY: centerY,
               kind: PropKind.hotel,
-              worldWidth: 290,
-              worldHeight: 440,
+              worldWidth: 360,
+              worldHeight: 520,
             ),
           );
         } else if (rawType.contains('apartment') ||
@@ -315,8 +329,8 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
               worldX: centerX,
               worldY: centerY,
               kind: PropKind.apartment,
-              worldWidth: 280,
-              worldHeight: 410,
+              worldWidth: 320,
+              worldHeight: 380,
             ),
           );
         } else if (rawType.contains('tree')) {
@@ -334,11 +348,9 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
               !rawType.contains('_v') &&
               !rawType.contains('_n') &&
               !rawType.contains('_s');
-
           // Read rotation attribute from Tiled (in degrees) or fallback to name suffix
           final double tiledRotDeg =
               double.tryParse(obj.getAttribute('rotation') ?? '0') ?? 0.0;
-
           double facing = tiledRotDeg * pi / 180.0;
           if (tiledRotDeg == 0.0) {
             if (rawType.endsWith('_n')) facing = -pi / 2; // Faces North (up)
@@ -346,7 +358,6 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
             if (rawType.endsWith('_w')) facing = pi; // Faces West (left)
             if (rawType.endsWith('_e')) facing = 0.0; // Faces East (right)
           }
-
           worldProps.add(
             WorldProp(
               worldX: centerX,
@@ -383,8 +394,7 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
         if (!clearGrass) continue;
         final double wx = c * tileSize + tileSize * 0.5;
         final double wy = r * tileSize + tileSize * 0.5;
-        final int roll = rand.nextInt(12);
-
+        final int roll = rand.nextInt(13);
         if (roll < 3) {
           worldProps.add(
             WorldProp(
@@ -411,8 +421,8 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
               worldX: wx,
               worldY: wy,
               kind: PropKind.hospital,
-              worldWidth: 350,
-              worldHeight: 350,
+              worldWidth: 440,
+              worldHeight: 340,
             ),
           );
         } else if (roll == 6) {
@@ -421,8 +431,8 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
               worldX: wx,
               worldY: wy,
               kind: PropKind.school,
-              worldWidth: 370,
-              worldHeight: 260,
+              worldWidth: 340,
+              worldHeight: 390,
             ),
           );
         } else if (roll == 7) {
@@ -430,9 +440,9 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
             WorldProp(
               worldX: wx,
               worldY: wy,
-              kind: PropKind.hotel,
-              worldWidth: 290,
-              worldHeight: 440,
+              kind: PropKind.schoolSmall,
+              worldWidth: 280,
+              worldHeight: 210,
             ),
           );
         } else if (roll == 8) {
@@ -440,9 +450,19 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
             WorldProp(
               worldX: wx,
               worldY: wy,
+              kind: PropKind.hotel,
+              worldWidth: 360,
+              worldHeight: 520,
+            ),
+          );
+        } else if (roll == 9) {
+          worldProps.add(
+            WorldProp(
+              worldX: wx,
+              worldY: wy,
               kind: PropKind.apartment,
-              worldWidth: 280,
-              worldHeight: 410,
+              worldWidth: 320,
+              worldHeight: 380,
             ),
           );
         } else {
@@ -459,45 +479,6 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
       }
     }
   }
-
-  // This function scans the Map for sidewalk tiles near crosswalks (will fix soon)
-  // It inspects the grid and places traffic light poles at sidewalk corners next to crosswalks
-  // void _autoPlaceTrafficLightsAtCrosswalks() {
-  //   for (int r = 1; r < mapRows - 1; r++) {
-  //     for (int c = 1; c < mapCols - 1; c++) {
-  //       if (worldGrid[r][c] != TileType.sidewalk) continue;
-  //       if ((worldGrid[r + 1][c] == TileType.crosswalkH &&
-  //               worldGrid[r][c - 1] != TileType.crosswalkH) ||
-  //           (worldGrid[r - 1][c] == TileType.crosswalkH &&
-  //               worldGrid[r][c + 1] != TileType.crosswalkH)) {
-  //         worldProps.add(
-  //           WorldProp(
-  //             worldX: c * tileSize + tileSize * 0.5,
-  //             worldY: r * tileSize + tileSize * 0.5,
-  //             kind: PropKind.trafficLight,
-  //             worldWidth: 24,
-  //             worldHeight: 155,
-  //             isHorizontalRoad: true,
-  //           ),
-  //         );
-  //       } else if ((worldGrid[r][c + 1] == TileType.crosswalkV &&
-  //               worldGrid[r - 1][c] != TileType.crosswalkV) ||
-  //           (worldGrid[r][c - 1] == TileType.crosswalkV &&
-  //               worldGrid[r + 1][c] != TileType.crosswalkV)) {
-  //         worldProps.add(
-  //           WorldProp(
-  //             worldX: c * tileSize + tileSize * 0.5,
-  //             worldY: r * tileSize + tileSize * 0.5,
-  //             kind: PropKind.trafficLight,
-  //             worldWidth: 24,
-  //             worldHeight: 155,
-  //             isHorizontalRoad: false,
-  //           ),
-  //         );
-  //       }
-  //     }
-  //   }
-  // }
 
   // this switch statement checks the value of gid and returns the corresponding tile type (will fix later).
   TileType _mapTileGidToType(int localId) {
@@ -671,7 +652,6 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
   }
 
   // This functions also does the exact same thing at a tiny scale
-  // It
   void _bakeMiniMap() {
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
@@ -707,8 +687,8 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
   // this Section handles and detects which keys are currently pressed.
   // onKeyEvent: Forwards any pressed keyboard keys straight to playerCar.handleKeyEvent(...)
   @override
-  bool onKeyEvent(KeyEvent event, Set<LogicalKeyboardKey> keysPressed) {
-    return playerCar.handleKeyEvent(keysPressed.cast<LogicalKeyboardKey>());
+  bool onKeyEvent(KeyEvent event, Set keysPressed) {
+    return playerCar.handleKeyEvent(keysPressed.cast());
   }
 
   // getTileAtWorld(wx, wy) converts pixel coordinates (like x = 640) into grid coordinates (col = 10) by dividing by tileSize (64.0).
@@ -754,16 +734,13 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
   //======================================================================================================================
   //======================================================================================================================
   // This section of the code draws everything (Made with AI)
-
   // The first function is the main rendering function that is responsible for drawing the game on the screen.
   // Flame Repeatedly calls this function to draw the curretn state of the game
   @override
   void render(Canvas canvas) {
     super.render(canvas);
-
     final width = findGame()!.size.x;
     final height = findGame()!.size.y;
-
     drawSky(canvas, width, height);
     drawTexturedMode7Ground(canvas, width, height);
     drawWorldObjects25D(canvas, width, height);
@@ -868,7 +845,6 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
         Float64List.fromList([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]),
         filterQuality: FilterQuality.medium,
       );
-
     canvas.drawVertices(vertices, BlendMode.srcOver, paint);
   }
 
@@ -878,7 +854,6 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
   // 1. Relative Position (forwardDist & lateralDist): Uses trigonometry (cos and sin) to calculate how far ahead of the car and how far left/right of the car each object is. Objects behind the camera (forwardDist <= 20) are ignored.
   // 2. Perspective Scaling: Calculates scale = focalLength / forwardDist. As forwardDist gets smaller (closer to you), scale gets larger.
   // 3. Painter's Algorithm (renderList.sort): Sorts all visible objects from farthest to closest. Drawing distant buildings first and close buildings last ensures close objects properly overlap objects behind them.
-
   void drawWorldObjects25D(Canvas canvas, double width, double height) {
     final double horizonY = height * horizon;
     const double camFollowDist = 36.0;
@@ -953,10 +928,9 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
         final WorldProp prop = item['data'];
         if (prop.kind == PropKind.trafficLight) {
           final LightColor activeColor = TrafficLightSystem.getActiveSignal(
-            _signalTimer, // (Use your class's signal timer variable name if different)
+            _signalTimer,
             isHorizontalRoad: prop.isHorizontalRoad,
           );
-
           final bool facingPlayer = TrafficLightSystem.isPointingAtPlayer(
             lightX: prop.worldX,
             lightY: prop.worldY,
@@ -964,7 +938,6 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
             playerX: playerCar.x,
             playerY: playerCar.y,
           );
-
           TrafficLightSystem.drawTrafficLightPole(
             canvas,
             x: x,

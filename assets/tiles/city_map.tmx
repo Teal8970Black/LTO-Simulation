@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<map version="1.10" tiledversion="1.12.2" orientation="orthogonal" renderorder="right-down" width="120" height="120" tilewidth="64" tileheight="64" infinite="0" nextlayerid="6" nextobjectid="110">
+<map version="1.10" tiledversion="1.12.2" orientation="orthogonal" renderorder="right-down" width="120" height="120" tilewidth="64" tileheight="64" infinite="0" nextlayerid="6" nextobjectid="144">
  <tileset firstgid="1" name="Ground" tilewidth="64" tileheight="64" tilecount="11" columns="11">
   <image source="tileset.png" width="704" height="64"/>
  </tileset>
@@ -149,9 +149,6 @@
   <object id="15" name="tree" x="7578.79" y="7342.42">
    <point/>
   </object>
-  <object id="33" name="school" x="7400" y="6218.18">
-   <point/>
-  </object>
   <object id="44" name="hotel" x="4003.03" y="6160.61">
    <point/>
   </object>
@@ -212,7 +209,7 @@
   <object id="74" name="tree" x="4475.76" y="7639.39">
    <point/>
   </object>
-  <object id="75" name="hotel" x="4221.21" y="6466.67">
+  <object id="75" name="hotel" x="4315.21" y="6472.67">
    <point/>
   </object>
   <object id="76" name="hotel" x="4645.45" y="6478.79">
@@ -260,7 +257,7 @@
   <object id="91" name="shop" x="4599.03" y="6006.67">
    <point/>
   </object>
-  <object id="92" name="shop" x="4324" y="6024">
+  <object id="92" name="shop" x="4342" y="6008">
    <point/>
   </object>
   <object id="93" name="hotel" x="2292" y="6356">
@@ -306,6 +303,105 @@
    <point/>
   </object>
   <object id="109" name="traffic_light_e" x="6430" y="6570">
+   <point/>
+  </object>
+  <object id="110" name="school" x="1008" y="5312">
+   <point/>
+  </object>
+  <object id="111" name="shop" x="1304" y="6516">
+   <point/>
+  </object>
+  <object id="113" name="shop" x="812" y="6712">
+   <point/>
+  </object>
+  <object id="114" name="shop" x="208" y="6716">
+   <point/>
+  </object>
+  <object id="115" name="shop" x="476" y="6724">
+   <point/>
+  </object>
+  <object id="116" name="shop" x="1120" y="6692">
+   <point/>
+  </object>
+  <object id="117" name="hospital" x="6460" y="4892">
+   <point/>
+  </object>
+  <object id="118" name="small_school" x="1020" y="5700">
+   <point/>
+  </object>
+  <object id="119" name="tree" x="3960" y="6436">
+   <point/>
+  </object>
+  <object id="120" name="tree" x="4100" y="6504">
+   <point/>
+  </object>
+  <object id="121" name="tree" x="3960" y="6528">
+   <point/>
+  </object>
+  <object id="122" name="tree" x="4472" y="6522">
+   <point/>
+  </object>
+  <object id="123" name="tree" x="4852" y="6510">
+   <point/>
+  </object>
+  <object id="124" name="tree" x="4854" y="6176">
+   <point/>
+  </object>
+  <object id="125" name="tree" x="4784" y="6342">
+   <point/>
+  </object>
+  <object id="126" name="tree" x="5280" y="6340">
+   <point/>
+  </object>
+  <object id="127" name="tree" x="5100" y="6200">
+   <point/>
+  </object>
+  <object id="128" name="tree" x="5490" y="6252">
+   <point/>
+  </object>
+  <object id="129" name="tree" x="5332" y="6154">
+   <point/>
+  </object>
+  <object id="130" name="tree" x="5718" y="6198">
+   <point/>
+  </object>
+  <object id="131" name="tree" x="5926" y="6332">
+   <point/>
+  </object>
+  <object id="132" name="tree" x="5974" y="6170">
+   <point/>
+  </object>
+  <object id="133" name="tree" x="6126" y="6278">
+   <point/>
+  </object>
+  <object id="134" name="tree" x="5640" y="6338">
+   <point/>
+  </object>
+  <object id="135" name="tree" x="4508" y="6310">
+   <point/>
+  </object>
+  <object id="136" name="tree" x="4288" y="6312">
+   <point/>
+  </object>
+  <object id="137" name="tree" x="4414" y="6176">
+   <point/>
+  </object>
+  <object id="138" name="tree" x="4142" y="5910">
+   <point/>
+  </object>
+  <object id="139" name="tree" x="4096" y="6298">
+   <point/>
+  </object>
+  <object id="140" name="tree" x="4204" y="6088">
+   <point/>
+  </object>
+  <object id="141" name="tree" x="4020" y="5972">
+   <point/>
+  </object>
+  <object id="142" name="tree" x="4646" y="6160">
+   <point/>
+  </object>
+  <object id="143" name="tree" x="4998" y="6322">
    <point/>
   </object>
  </objectgroup>
