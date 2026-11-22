@@ -9,12 +9,19 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:xml/xml.dart';
 
+// structures
 import '../structures/buildings.dart';
 import '../structures/houses.dart';
 import '../structures/shops.dart';
 import '../coponents/car.dart';
 import '../coponents/npc.dart';
 import '../coponents/traffic_light.dart';
+
+// components
+import '../coponents/stop_sign.dart';
+import '../coponents/speed_limit_sign.dart';
+import '../coponents/one_way.dart';
+import '../coponents/no_u_turn.dart';
 
 //this inherits functionalities inside FlameGame (e.g. Updating the game,Rendering Objects, managing components, handling the game lifecycle)
 class Pseudo3DTiledSimulator extends FlameGame
@@ -47,6 +54,10 @@ enum TileType {
 //Same here. It Identifies objects placed in the game
 enum PropKind {
   trafficLight,
+  stopSign,
+  speedLimitSign,
+  oneWaySign,
+  noUTurnSign,
   house,
   shop,
   apartment,
@@ -67,6 +78,9 @@ class WorldProp {
   final double worldHeight; //Object's world height
   final bool isHorizontalRoad;
   final double facingAngle; // Direction the signal bulbs face (in radians)
+  final int speedLimit; // Used by speedLimitSign (e.g., 30, 40, 60)
+  final bool
+  oneWayRight; // Used by oneWaySign (true = right arrow, false = left arrow)
 
   WorldProp({
     required this.worldX,
@@ -76,6 +90,8 @@ class WorldProp {
     required this.worldHeight,
     this.isHorizontalRoad = true,
     this.facingAngle = 0.0,
+    this.speedLimit = 40,
+    this.oneWayRight = true,
   });
 }
 
@@ -178,7 +194,6 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
         .split(',')
         .map((s) => int.tryParse(s.trim()) ?? 0) //then removes unnecessary spaces, and converts text into integers (uses 0 if conversion fails)
         .toList();
-
     // Then it will convert the GIDs into TileTypes using this nested loop
     // outer loop goes through every row, and inner loop goes through each cols
     for (int r = 0; r < mapRows; r++) {
@@ -216,7 +231,7 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
       _autoPopulateBuildingsAndTrees();
     }
 
-    // Tells NPCManager from npc.dart to spawn 35 pedestriands using the sidewalk info
+    // Tells NPCManager from npc.dart to spawn 35 pedestrians using the sidewalk info
     _npcManager.spawnOnSidewalks(
       worldGrid: worldGrid,
       mapRows: mapRows,
@@ -234,10 +249,22 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
     );
   }
 
+  /// Helper to parse sign/light facing direction from Tiled rotation or name suffix (_n, _s, _e, _w)
+  double _parseTiledFacingAngle(XmlElement obj, String rawType) {
+    final double tiledRotDeg =
+        double.tryParse(obj.getAttribute('rotation') ?? '0') ?? 0.0;
+    if (tiledRotDeg != 0.0) {
+      return tiledRotDeg * pi / 180.0;
+    }
+    if (rawType.endsWith('_n')) return -pi / 2; // Faces North (up)
+    if (rawType.endsWith('_s')) return pi / 2; // Faces South (down)
+    if (rawType.endsWith('_w')) return pi; // Faces West (left)
+    if (rawType.endsWith('_e')) return 0.0; // Faces East (right)
+    return pi / 2; // Default: faces South
+  }
+
   // This function checks the object layer of tiled map.
   // It loops through objects and examines their type or class
-  // If an object has house, it creates or adds a WorldProp representing a house
-  // with the same applies to shops, hospitals, schools, apartments, trees, and traffic lights
   bool _loadPropsFromTiledObjects(XmlElement mapElement) {
     bool foundBuildings = false;
     for (final group in mapElement.findElements('objectgroup')) {
@@ -253,6 +280,7 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
             double.tryParse(obj.getAttribute('height') ?? '0') ?? 0;
         final double centerX = ox + ow * 0.5;
         final double centerY = oy + oh * 0.5;
+
         if (rawType.contains('house')) {
           foundBuildings = true;
           worldProps.add(
@@ -286,7 +314,6 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
               worldHeight: 340,
             ),
           );
-
         } else if (rawType.contains('school_small') ||
             rawType.contains('small_school')) {
           foundBuildings = true;
@@ -348,16 +375,7 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
               !rawType.contains('_v') &&
               !rawType.contains('_n') &&
               !rawType.contains('_s');
-          // Read rotation attribute from Tiled (in degrees) or fallback to name suffix
-          final double tiledRotDeg =
-              double.tryParse(obj.getAttribute('rotation') ?? '0') ?? 0.0;
-          double facing = tiledRotDeg * pi / 180.0;
-          if (tiledRotDeg == 0.0) {
-            if (rawType.endsWith('_n')) facing = -pi / 2; // Faces North (up)
-            if (rawType.endsWith('_s')) facing = pi / 2; // Faces South (down)
-            if (rawType.endsWith('_w')) facing = pi; // Faces West (left)
-            if (rawType.endsWith('_e')) facing = 0.0; // Faces East (right)
-          }
+
           worldProps.add(
             WorldProp(
               worldX: centerX,
@@ -366,7 +384,60 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
               worldWidth: 24,
               worldHeight: 155,
               isHorizontalRoad: isHorizontal,
-              facingAngle: facing,
+              facingAngle: _parseTiledFacingAngle(obj, rawType),
+            ),
+          );
+        } else if (rawType.startsWith('stop_sign')) {
+          worldProps.add(
+            WorldProp(
+              worldX: centerX,
+              worldY: centerY,
+              kind: PropKind.stopSign,
+              worldWidth: 44,
+              worldHeight: 135,
+              facingAngle: _parseTiledFacingAngle(obj, rawType),
+            ),
+          );
+        } else if (rawType.startsWith('speed_limit')) {
+          final RegExpMatch? match = RegExp(r'(\d+)').firstMatch(rawType);
+          final int parsedLimit = match != null
+              ? int.parse(match.group(1)!)
+              : 40;
+
+          worldProps.add(
+            WorldProp(
+              worldX: centerX,
+              worldY: centerY,
+              kind: PropKind.speedLimitSign,
+              worldWidth: 42,
+              worldHeight: 135,
+              facingAngle: _parseTiledFacingAngle(obj, rawType),
+              speedLimit: parsedLimit,
+            ),
+          );
+        } else if (rawType.startsWith('one_way')) {
+          final bool pointsRight = !rawType.contains('left');
+
+          worldProps.add(
+            WorldProp(
+              worldX: centerX,
+              worldY: centerY,
+              kind: PropKind.oneWaySign,
+              worldWidth: 52,
+              worldHeight: 135,
+              facingAngle: _parseTiledFacingAngle(obj, rawType),
+              oneWayRight: pointsRight,
+            ),
+          );
+        } else if (rawType.startsWith('no_u_turn')) {
+          worldProps.add(
+            WorldProp(
+              worldX: centerX,
+              worldY: centerY,
+              kind: PropKind.noUTurnSign,
+              worldWidth: 42,
+              worldHeight: 135,
+              facingAngle: _parseTiledFacingAngle(obj, rawType),
             ),
           );
         }
@@ -375,8 +446,7 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
     return foundBuildings;
   }
 
-  // This name of this function explains what it does
-  // It automatically generates buildings and trees (will fix soon)
+  // It automatically generates buildings and trees if no custom buildings are found in Tiled
   void _autoPopulateBuildingsAndTrees() {
     final rand = Random(42);
     for (int r = 5; r < mapRows - 5; r += 7) {
@@ -395,6 +465,7 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
         final double wx = c * tileSize + tileSize * 0.5;
         final double wy = r * tileSize + tileSize * 0.5;
         final int roll = rand.nextInt(13);
+
         if (roll < 3) {
           worldProps.add(
             WorldProp(
@@ -421,7 +492,7 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
               worldX: wx,
               worldY: wy,
               kind: PropKind.hospital,
-              worldWidth: 440,
+              worldWidth: 580,
               worldHeight: 340,
             ),
           );
@@ -480,7 +551,7 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
     }
   }
 
-  // this switch statement checks the value of gid and returns the corresponding tile type (will fix later).
+  // Maps Tiled GID to TileType
   TileType _mapTileGidToType(int localId) {
     switch (localId) {
       case 1:
@@ -507,9 +578,7 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
     }
   }
 
-  // This section of the code is important for pseudo-3d since this will create the illusion. (explained at README)
-  // _bakeWorldTexture() loops through worldGrid, draws every green grass tile, gray asphalt road, yellow center line,
-  // and white crosswalk stripe onto that giant sticker, and saves it as one single image (_worldTexture).
+  // Bakes the ground texture for Mode 7 rendering
   Future _bakeWorldTexture() async {
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
@@ -651,7 +720,7 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
     );
   }
 
-  // This functions also does the exact same thing at a tiny scale
+  // Bakes the top-right minimap (excluding trees, lights, and road signs)
   void _bakeMiniMap() {
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
@@ -672,7 +741,12 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
       }
     }
     for (final prop in worldProps) {
-      if (prop.kind != PropKind.trafficLight && prop.kind != PropKind.tree) {
+      if (prop.kind != PropKind.trafficLight &&
+          prop.kind != PropKind.stopSign &&
+          prop.kind != PropKind.speedLimitSign &&
+          prop.kind != PropKind.oneWaySign &&
+          prop.kind != PropKind.noUTurnSign &&
+          prop.kind != PropKind.tree) {
         final double mx = (prop.worldX / (mapCols * tileSize)) * miniMapSize;
         final double my = (prop.worldY / (mapRows * tileSize)) * miniMapSize;
         canvas.drawRect(
@@ -684,15 +758,11 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
     _miniMapPicture = recorder.endRecording();
   }
 
-  // this Section handles and detects which keys are currently pressed.
-  // onKeyEvent: Forwards any pressed keyboard keys straight to playerCar.handleKeyEvent(...)
   @override
   bool onKeyEvent(KeyEvent event, Set keysPressed) {
     return playerCar.handleKeyEvent(keysPressed.cast());
   }
 
-  // getTileAtWorld(wx, wy) converts pixel coordinates (like x = 640) into grid coordinates (col = 10) by dividing by tileSize (64.0).
-  // In other words, it Identifies the tile under the player
   TileType getTileAtWorld(double wx, double wy) {
     final int col = (wx / tileSize).floor();
     final int row = (wy / tileSize).floor();
@@ -702,14 +772,11 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
     return worldGrid[row][col];
   }
 
-  // Checks if the tile directly under your car is grass or sidewalk (a Getter).
   bool get isOffRoad {
     final tile = getTileAtWorld(playerCar.x, playerCar.y);
     return tile == TileType.grass || tile == TileType.sidewalk;
   }
 
-  // dt (delta time) it represents the amount of time (in seconds) that has passed since the previous update.
-  // It advances the traffic light timer (_signalTimer), tells _npcManager to move pedestrians, and tells playerCar to move.
   @override
   void update(double dt) {
     super.update(dt);
@@ -730,12 +797,6 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
     );
   }
 
-  //======================================================================================================================
-  //======================================================================================================================
-  //======================================================================================================================
-  // This section of the code draws everything (Made with AI)
-  // The first function is the main rendering function that is responsible for drawing the game on the screen.
-  // Flame Repeatedly calls this function to draw the curretn state of the game
   @override
   void render(Canvas canvas) {
     super.render(canvas);
@@ -754,18 +815,11 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
     drawMiniMap(canvas, width);
   }
 
-  // draws the sky
   void drawSky(Canvas canvas, double width, double height) {
     final skyPaint = Paint()..color = const Color(0xFF65B8FF);
     canvas.drawRect(Rect.fromLTWH(0, 0, width, height * horizon), skyPaint);
   }
 
-  // The main function that creates the Psuedo-3D perspective road illusion
-  // How it works:
-  // 1. It slices the bottom half of the screen into 160 horizontal strips from the horizon down to the bottom edge.
-  // 2. Strips near the horizon represent ground far away (zoomed out, showing a wide slice of the map).
-  // 3. Strips near the bottom represent ground close to your bumper (zoomed in, showing a narrow slice of the map).
-  // 4. canvas.drawVertices(...) stretches the appropriate piece of _worldTexture across each strip using your GPU, creating a fast 3D floor.
   void drawTexturedMode7Ground(Canvas canvas, double width, double height) {
     if (_worldTexture == null) return;
     final double horizonY = height * horizon;
@@ -848,12 +902,6 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
     canvas.drawVertices(vertices, BlendMode.srcOver, paint);
   }
 
-  // This function places flat 2D images (buildings, trees, traffic lights, pedestrians)
-  // onto the 3D ground so they shrink in the distance and grow as you drive closer.
-  // How it works:
-  // 1. Relative Position (forwardDist & lateralDist): Uses trigonometry (cos and sin) to calculate how far ahead of the car and how far left/right of the car each object is. Objects behind the camera (forwardDist <= 20) are ignored.
-  // 2. Perspective Scaling: Calculates scale = focalLength / forwardDist. As forwardDist gets smaller (closer to you), scale gets larger.
-  // 3. Painter's Algorithm (renderList.sort): Sorts all visible objects from farthest to closest. Drawing distant buildings first and close buildings last ensures close objects properly overlap objects behind them.
   void drawWorldObjects25D(Canvas canvas, double width, double height) {
     final double horizonY = height * horizon;
     const double camFollowDist = 36.0;
@@ -946,6 +994,68 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
             activeColor: activeColor,
             isFacingPlayer: facingPlayer,
           );
+        } else if (prop.kind == PropKind.stopSign) {
+          final bool facingPlayer = StopSignComponent.isPointingAtPlayer(
+            signX: prop.worldX,
+            signY: prop.worldY,
+            facingAngle: prop.facingAngle,
+            playerX: playerCar.x,
+            playerY: playerCar.y,
+          );
+          StopSignComponent.drawStopSign(
+            canvas,
+            x: x,
+            baseY: baseY,
+            scale: scale,
+            isFacingPlayer: facingPlayer,
+          );
+        } else if (prop.kind == PropKind.speedLimitSign) {
+          final bool facingPlayer = SpeedLimitSignComponent.isPointingAtPlayer(
+            signX: prop.worldX,
+            signY: prop.worldY,
+            facingAngle: prop.facingAngle,
+            playerX: playerCar.x,
+            playerY: playerCar.y,
+          );
+          SpeedLimitSignComponent.drawSpeedLimitSign(
+            canvas,
+            x: x,
+            baseY: baseY,
+            scale: scale,
+            limitKmh: prop.speedLimit,
+            isFacingPlayer: facingPlayer,
+          );
+        } else if (prop.kind == PropKind.oneWaySign) {
+          final bool facingPlayer = OneWaySignComponent.isPointingAtPlayer(
+            signX: prop.worldX,
+            signY: prop.worldY,
+            facingAngle: prop.facingAngle,
+            playerX: playerCar.x,
+            playerY: playerCar.y,
+          );
+          OneWaySignComponent.drawOneWaySign(
+            canvas,
+            x: x,
+            baseY: baseY,
+            scale: scale,
+            pointsRight: prop.oneWayRight,
+            isFacingPlayer: facingPlayer,
+          );
+        } else if (prop.kind == PropKind.noUTurnSign) {
+          final bool facingPlayer = NoUTurnSignComponent.isPointingAtPlayer(
+            signX: prop.worldX,
+            signY: prop.worldY,
+            facingAngle: prop.facingAngle,
+            playerX: playerCar.x,
+            playerY: playerCar.y,
+          );
+          NoUTurnSignComponent.drawNoUTurnSign(
+            canvas,
+            x: x,
+            baseY: baseY,
+            scale: scale,
+            isFacingPlayer: facingPlayer,
+          );
         } else {
           final ui.Image? sprite = _propSprites[prop.kind];
           if (sprite != null) {
@@ -978,8 +1088,6 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
     }
   }
 
-  // drawHUD: Draws the dark translucent box in the top-left corner displaying your formatted speed (000)
-  // and gear (D, R, or N). Speed turns orange if isOffRoad is true.
   void drawHUD(Canvas canvas) {
     final bgRect = RRect.fromRectAndRadius(
       const Rect.fromLTWH(24, 24, 175, 76),
@@ -1016,8 +1124,6 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
     gearPainter.paint(canvas, const Offset(115, 46));
   }
 
-  // drawMiniMap: Stamps the pre-baked _miniMapPicture in the top-right corner,
-  // then draws a live red dot for your car and a yellow line showing which direction you are facing.
   void drawMiniMap(Canvas canvas, double width) {
     final double left = width - miniMapSize - 24;
     const double top = 24;
