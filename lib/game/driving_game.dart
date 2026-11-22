@@ -65,6 +65,7 @@ class WorldProp {
   final double worldWidth; //Object's world width
   final double worldHeight; //Object's world height
   final bool isHorizontalRoad;
+  final double facingAngle; // Direction the signal bulbs face (in radians)
 
   WorldProp({
     required this.worldX,
@@ -73,6 +74,7 @@ class WorldProp {
     required this.worldWidth,
     required this.worldHeight,
     this.isHorizontalRoad = true,
+    this.facingAngle = 0.0,
   });
 }
 
@@ -136,13 +138,17 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
     _propSprites[PropKind.hotel] = await BuildingSprites.createHotel();
   }
 
-   //This function will help the code convert the tiled map into something that flutter will understand
+  //This function will help the code convert the tiled map into something that flutter will understand
   Future<void> loadTiledMap() async {
     final String tmxString = await rootBundle.loadString(
       'assets/tiles/city_map.tmx',
     ); //The .tmx file is an XML-based map format and flutter loads that text asset from asset and reads it as text (loadString)
-    final XmlDocument document = XmlDocument.parse(tmxString); //this converts the text into an XML Document that drt can inspect
-    final XmlElement mapElement = document.findElements('map').first; //finds the map element inside the XML docu
+    final XmlDocument document = XmlDocument.parse(
+      tmxString,
+    ); //this converts the text into an XML Document that drt can inspect
+    final XmlElement mapElement = document
+        .findElements('map')
+        .first; //finds the map element inside the XML docu
     mapCols = int.parse(mapElement.getAttribute('width')!);
     mapRows = int.parse(mapElement.getAttribute('height')!);
 
@@ -158,7 +164,7 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
     final List<int> firstGids =
         mapElement
             .findElements('tileset')
-            .map((ts) => int.tryParse(ts.getAttribute('firstgid') ?? '1') ?? 1) 
+            .map((ts) => int.tryParse(ts.getAttribute('firstgid') ?? '1') ?? 1)
             .toList()
           ..sort((a, b) => b.compareTo(a));
 
@@ -170,7 +176,6 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
         .map((s) => int.tryParse(s.trim()) ?? 0) //then removes unnecessary spaces, and converts text into integers (uses 0 if conversion fails)
         .toList();
 
-
     // Then it will convert the GIDs into TileTypes using this nested loop
     // outer loop goes through every row, and inner loop goes through each cols
     for (int r = 0; r < mapRows; r++) {
@@ -178,7 +183,7 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
         final int index = r * mapCols + c;
         if (index < gids.length) {
           final int fullGid = gids[index];
-          final bool isRotated90 = (fullGid & 0x20000000) != 0; 
+          final bool isRotated90 = (fullGid & 0x20000000) != 0;
           final int rawGid = fullGid & 0x1FFFFFFF;
 
           // Normalize rawGid to 1-based local tile index regardless of tileset order
@@ -204,7 +209,7 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
     // After the map is read, this reads custom objects placed in tiled
     // autmatically places traffic lights, and if no custom buildings were found, it will automatically generates structures
     final bool hasCustomBuildings = _loadPropsFromTiledObjects(mapElement);
-    _autoPlaceTrafficLightsAtCrosswalks();
+    // _autoPlaceTrafficLightsAtCrosswalks();
     if (!hasCustomBuildings) {
       _autoPopulateBuildingsAndTrees();
     }
@@ -324,7 +329,24 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
               worldHeight: 180,
             ),
           );
-        } else if (rawType.contains('traffic')) {
+        } else if (rawType.startsWith('traffic_light')) {
+          final bool isHorizontal =
+              !rawType.contains('_v') &&
+              !rawType.contains('_n') &&
+              !rawType.contains('_s');
+
+          // Read rotation attribute from Tiled (in degrees) or fallback to name suffix
+          final double tiledRotDeg =
+              double.tryParse(obj.getAttribute('rotation') ?? '0') ?? 0.0;
+
+          double facing = tiledRotDeg * pi / 180.0;
+          if (tiledRotDeg == 0.0) {
+            if (rawType.endsWith('_n')) facing = -pi / 2; // Faces North (up)
+            if (rawType.endsWith('_s')) facing = pi / 2; // Faces South (down)
+            if (rawType.endsWith('_w')) facing = pi; // Faces West (left)
+            if (rawType.endsWith('_e')) facing = 0.0; // Faces East (right)
+          }
+
           worldProps.add(
             WorldProp(
               worldX: centerX,
@@ -332,6 +354,8 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
               kind: PropKind.trafficLight,
               worldWidth: 24,
               worldHeight: 155,
+              isHorizontalRoad: isHorizontal,
+              facingAngle: facing,
             ),
           );
         }
@@ -438,42 +462,42 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
 
   // This function scans the Map for sidewalk tiles near crosswalks (will fix soon)
   // It inspects the grid and places traffic light poles at sidewalk corners next to crosswalks
-  void _autoPlaceTrafficLightsAtCrosswalks() {
-    for (int r = 1; r < mapRows - 1; r++) {
-      for (int c = 1; c < mapCols - 1; c++) {
-        if (worldGrid[r][c] != TileType.sidewalk) continue;
-        if ((worldGrid[r + 1][c] == TileType.crosswalkH &&
-                worldGrid[r][c - 1] != TileType.crosswalkH) ||
-            (worldGrid[r - 1][c] == TileType.crosswalkH &&
-                worldGrid[r][c + 1] != TileType.crosswalkH)) {
-          worldProps.add(
-            WorldProp(
-              worldX: c * tileSize + tileSize * 0.5,
-              worldY: r * tileSize + tileSize * 0.5,
-              kind: PropKind.trafficLight,
-              worldWidth: 24,
-              worldHeight: 155,
-              isHorizontalRoad: true,
-            ),
-          );
-        } else if ((worldGrid[r][c + 1] == TileType.crosswalkV &&
-                worldGrid[r - 1][c] != TileType.crosswalkV) ||
-            (worldGrid[r][c - 1] == TileType.crosswalkV &&
-                worldGrid[r + 1][c] != TileType.crosswalkV)) {
-          worldProps.add(
-            WorldProp(
-              worldX: c * tileSize + tileSize * 0.5,
-              worldY: r * tileSize + tileSize * 0.5,
-              kind: PropKind.trafficLight,
-              worldWidth: 24,
-              worldHeight: 155,
-              isHorizontalRoad: false,
-            ),
-          );
-        }
-      }
-    }
-  }
+  // void _autoPlaceTrafficLightsAtCrosswalks() {
+  //   for (int r = 1; r < mapRows - 1; r++) {
+  //     for (int c = 1; c < mapCols - 1; c++) {
+  //       if (worldGrid[r][c] != TileType.sidewalk) continue;
+  //       if ((worldGrid[r + 1][c] == TileType.crosswalkH &&
+  //               worldGrid[r][c - 1] != TileType.crosswalkH) ||
+  //           (worldGrid[r - 1][c] == TileType.crosswalkH &&
+  //               worldGrid[r][c + 1] != TileType.crosswalkH)) {
+  //         worldProps.add(
+  //           WorldProp(
+  //             worldX: c * tileSize + tileSize * 0.5,
+  //             worldY: r * tileSize + tileSize * 0.5,
+  //             kind: PropKind.trafficLight,
+  //             worldWidth: 24,
+  //             worldHeight: 155,
+  //             isHorizontalRoad: true,
+  //           ),
+  //         );
+  //       } else if ((worldGrid[r][c + 1] == TileType.crosswalkV &&
+  //               worldGrid[r - 1][c] != TileType.crosswalkV) ||
+  //           (worldGrid[r][c - 1] == TileType.crosswalkV &&
+  //               worldGrid[r + 1][c] != TileType.crosswalkV)) {
+  //         worldProps.add(
+  //           WorldProp(
+  //             worldX: c * tileSize + tileSize * 0.5,
+  //             worldY: r * tileSize + tileSize * 0.5,
+  //             kind: PropKind.trafficLight,
+  //             worldWidth: 24,
+  //             worldHeight: 155,
+  //             isHorizontalRoad: false,
+  //           ),
+  //         );
+  //       }
+  //     }
+  //   }
+  // }
 
   // this switch statement checks the value of gid and returns the corresponding tile type (will fix later).
   TileType _mapTileGidToType(int localId) {
@@ -928,15 +952,26 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
       } else {
         final WorldProp prop = item['data'];
         if (prop.kind == PropKind.trafficLight) {
+          final LightColor activeColor = TrafficLightSystem.getActiveSignal(
+            _signalTimer, // (Use your class's signal timer variable name if different)
+            isHorizontalRoad: prop.isHorizontalRoad,
+          );
+
+          final bool facingPlayer = TrafficLightSystem.isPointingAtPlayer(
+            lightX: prop.worldX,
+            lightY: prop.worldY,
+            facingAngle: prop.facingAngle,
+            playerX: playerCar.x,
+            playerY: playerCar.y,
+          );
+
           TrafficLightSystem.drawTrafficLightPole(
             canvas,
             x: x,
             baseY: baseY,
             scale: scale,
-            activeColor: TrafficLightSystem.getActiveSignal(
-              _signalTimer,
-              isHorizontalRoad: prop.isHorizontalRoad,
-            ),
+            activeColor: activeColor,
+            isFacingPlayer: facingPlayer,
           );
         } else {
           final ui.Image? sprite = _propSprites[prop.kind];

@@ -35,13 +35,31 @@ class TrafficLightSystem {
         LightColor.red;
   }
 
-  /// Draws a 2.5D projected traffic light pole and glowing lamps
+  /// Helper to determine if a traffic light facing [facingAngle] points toward the player
+  static bool isPointingAtPlayer({
+    required double lightX,
+    required double lightY,
+    required double facingAngle,
+    required double playerX,
+    required double playerY,
+  }) {
+    final double toPlayerX = playerX - lightX;
+    final double toPlayerY = playerY - lightY;
+    final double faceX = cos(facingAngle);
+    final double faceY = sin(facingAngle);
+
+    // Positive dot product means the player is in front of the signal lenses
+    return (toPlayerX * faceX + toPlayerY * faceY) > 0;
+  }
+
+  /// Draws a 2.5D projected traffic light pole and glowing lamps (only when facing player)
   static void drawTrafficLightPole(
     Canvas canvas, {
     required double x,
     required double baseY,
     required double scale,
     required LightColor activeColor,
+    bool isFacingPlayer = true,
   }) {
     final double poleHeight = 155.0 * scale;
     final double poleWidth = max(2.0, 5.5 * scale);
@@ -81,45 +99,59 @@ class TrafficLightSystem {
     );
     canvas.drawRRect(boxRect, Paint()..color = const Color(0xFF1E1E1E));
 
-    if (scale > 0.15) {
-      canvas.drawRRect(
-        boxRect,
-        Paint()
-          ..color = const Color(0xFFFFB300)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = max(1.0, 1.8 * scale),
+    // Only draw the yellow visor border and lamps when facing the player
+    if (isFacingPlayer) {
+      if (scale > 0.15) {
+        canvas.drawRRect(
+          boxRect,
+          Paint()
+            ..color = const Color(0xFFFFB300)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = max(1.0, 1.8 * scale),
+        );
+      }
+
+      // Signal lenses (Red, Yellow, Green)
+      final double lensRadius = max(1.5, 5.8 * scale);
+      final double spacing = boxHeight * 0.28;
+      final double centerY = topY + boxHeight * 0.5;
+
+      _drawSignalLamp(
+        canvas,
+        Offset(x, centerY - spacing),
+        lensRadius,
+        isOn: activeColor == LightColor.red,
+        onColor: const Color(0xFFFF1744),
+        offColor: const Color(0xFF4A1219),
       );
+      _drawSignalLamp(
+        canvas,
+        Offset(x, centerY),
+        lensRadius,
+        isOn: activeColor == LightColor.yellow,
+        onColor: const Color(0xFFFFEA00),
+        offColor: const Color(0xFF4D4610),
+      );
+      _drawSignalLamp(
+        canvas,
+        Offset(x, centerY + spacing),
+        lensRadius,
+        isOn: activeColor == LightColor.green,
+        onColor: const Color(0xFF00E676),
+        offColor: const Color(0xFF0E4728),
+      );
+    } else {
+      // Back/side of the traffic light housing (metallic mounting plate)
+      final backPlateRect = RRect.fromRectAndRadius(
+        Rect.fromCenter(
+          center: Offset(x, topY + boxHeight * 0.5),
+          width: boxWidth * 0.7,
+          height: boxHeight * 0.85,
+        ),
+        Radius.circular(max(1.0, 2.5 * scale)),
+      );
+      canvas.drawRRect(backPlateRect, Paint()..color = const Color(0xFF2E2E2E));
     }
-
-    // Signal lenses (Red, Yellow, Green)
-    final double lensRadius = max(1.5, 5.8 * scale);
-    final double spacing = boxHeight * 0.28;
-    final double centerY = topY + boxHeight * 0.5;
-
-    _drawSignalLamp(
-      canvas,
-      Offset(x, centerY - spacing),
-      lensRadius,
-      isOn: activeColor == LightColor.red,
-      onColor: const Color(0xFFFF1744),
-      offColor: const Color(0xFF4A1219),
-    );
-    _drawSignalLamp(
-      canvas,
-      Offset(x, centerY),
-      lensRadius,
-      isOn: activeColor == LightColor.yellow,
-      onColor: const Color(0xFFFFEA00),
-      offColor: const Color(0xFF4D4610),
-    );
-    _drawSignalLamp(
-      canvas,
-      Offset(x, centerY + spacing),
-      lensRadius,
-      isOn: activeColor == LightColor.green,
-      onColor: const Color(0xFF00E676),
-      offColor: const Color(0xFF0E4728),
-    );
   }
 
   static void _drawSignalLamp(
