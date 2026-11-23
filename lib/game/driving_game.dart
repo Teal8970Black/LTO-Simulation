@@ -164,8 +164,10 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
   //This runs 5 setup steps in order when LTODrivingSim is loaded
   @override
   Future<void> onLoad() async {
+    await playerCar.bakeCarSprite(); //prepares the player's car sprite
     await _loadStructureSprites(); //loads the images for the structures
     await _npcManager.bakeWalkingSprites(); //prepares pedestrian graphics
+    await _trafficManager.bakeVehicleSprites();
     await loadTiledMap(); //read the tiled map and converts its information into the game's internal grid
     await _bakeWorldTexture(); //creates the ground texture used by the psuedo-3d rendering system
     _bakeMiniMap(); //creates minimap image.
@@ -173,14 +175,25 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
   }
 
   void resetExam() {
+    _signalTimer = 0.0;
     playerCar.spawnOnRoad(
       worldGrid: worldGrid,
       mapRows: mapRows,
       mapCols: mapCols,
       tileSize: tileSize,
     );
+    _trafficManager.spawnTraffic(
+      worldGrid: worldGrid,
+      mapRows: mapRows,
+      mapCols: mapCols,
+      tileSize: tileSize,
+      playerX: playerCar.x,
+      playerY: playerCar.y,
+      count: 50,
+    );
     scenarioManager.startNewExam(scoringSystem, scenarioZones);
   }
+
 
   
 
@@ -866,9 +879,10 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
   }
 
   @override
-  bool onKeyEvent(KeyEvent event, Set keysPressed) {
-    return playerCar.handleKeyEvent(keysPressed.cast());
+  bool onKeyEvent(KeyEvent event, Set<LogicalKeyboardKey> keysPressed) {
+    return playerCar.handleKeyEvent(keysPressed);
   }
+
 
   TileType getTileAtWorld(double wx, double wy) {
     final int col = (wx / tileSize).floor();

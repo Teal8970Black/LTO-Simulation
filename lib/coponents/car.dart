@@ -1,4 +1,6 @@
 import 'dart:math';
+import 'dart:ui' as ui;
+
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -248,6 +250,181 @@ class PlayerCar {
     }
   }
 
+    ui.Image? _carSprite;
+
+  /// Pre-bakes a detailed 2.5D behind-the-car sprite for the player's vehicle
+  Future<void> bakeCarSprite({
+    Color bodyColor = const Color(0xFF0288D1), // LTO Driving School Blue
+  }) async {
+    const int imgW = 240;
+    const int imgH = 150;
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    final double w = imgW.toDouble();
+    final double h = imgH.toDouble();
+
+
+    final Color darkShade = Color.lerp(bodyColor, Colors.black, 0.32)!;
+    final Color midShade = Color.lerp(bodyColor, Colors.black, 0.14)!;
+    final Color highlight = Color.lerp(bodyColor, Colors.white, 0.28)!;
+
+    final Paint bodyPaint = Paint()..color = bodyColor;
+    final Paint midPaint = Paint()..color = midShade;
+    final Paint darkPaint = Paint()..color = darkShade;
+    final Paint highlightPaint = Paint()..color = highlight;
+    final Paint tirePaint = Paint()..color = const Color(0xFF141414);
+    final Paint bumperPaint = Paint()..color = const Color(0xFF263238);
+    final Paint glassPaint = Paint()..color = const Color(0xFF1C262B);
+
+    // 1. Wide Rear Tires
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(20, h - 34, 34, 28),
+        const Radius.circular(6),
+      ),
+      tirePaint,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(w - 54, h - 34, 34, 28),
+        const Radius.circular(6),
+      ),
+      tirePaint,
+    );
+
+    // 2. Side Mirrors
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(16, 56, 22, 13),
+        const Radius.circular(4),
+      ),
+      darkPaint,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(w - 38, 56, 22, 13),
+        const Radius.circular(4),
+      ),
+      darkPaint,
+    );
+
+    // 3. Tapered Cabin & Roof (trapezoid silhouette for 2.5D perspective)
+    final Path cabinPath = Path()
+      ..moveTo(52, 22)
+      ..lineTo(w - 52, 22)
+      ..lineTo(w - 34, 66)
+      ..lineTo(34, 66)
+      ..close();
+    canvas.drawPath(cabinPath, midPaint);
+
+    // Roof highlight
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(56, 20, w - 112, 7),
+        const Radius.circular(4),
+      ),
+      highlightPaint,
+    );
+
+    // 4. Tinted Rear Windshield + Reflection Streak
+    final Path windowPath = Path()
+      ..moveTo(58, 28)
+      ..lineTo(w - 58, 28)
+      ..lineTo(w - 43, 62)
+      ..lineTo(43, 62)
+      ..close();
+    canvas.drawPath(windowPath, glassPaint);
+
+    canvas.drawLine(
+      const Offset(66, 32),
+      const Offset(86, 58),
+      Paint()
+        ..color = Colors.white.withValues(alpha: 0.22)
+        ..strokeWidth = 5
+        ..strokeCap = StrokeCap.round,
+    );
+
+    // 5. Rear Trunk Spoiler
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(28, 60, w - 56, 8),
+        const Radius.circular(3),
+      ),
+      darkPaint,
+    );
+
+    // 6. Main Rear Body / Trunk Deck
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(18, 65, w - 36, h - 83),
+        const Radius.circular(14),
+      ),
+      bodyPaint,
+    );
+
+    // Trunk top edge highlight
+    canvas.drawRect(
+      Rect.fromLTWH(30, 67, w - 60, 4),
+      highlightPaint,
+    );
+
+    // 7. License Plate Recess & Plate ("LTO 2026")
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromCenter(
+          center: Offset(w * 0.5, 96),
+          width: 54,
+          height: 22,
+        ),
+        const Radius.circular(4),
+      ),
+      darkPaint,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromCenter(
+          center: Offset(w * 0.5, 96),
+          width: 46,
+          height: 16,
+        ),
+        const Radius.circular(2),
+      ),
+      Paint()..color = Colors.white,
+    );
+
+    // 8. Rear Bumper Diffuser & Dual Exhaust Tips
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(16, h - 24, w - 32, 16),
+        const Radius.circular(6),
+      ),
+      bumperPaint,
+    );
+    final Paint exhaustPaint = Paint()..color = const Color(0xFF90A4AE);
+    canvas.drawCircle(Offset(52, h - 14), 5.5, exhaustPaint);
+    canvas.drawCircle(Offset(w - 52, h - 14), 5.5, exhaustPaint);
+
+    // 9. Base Tail Light Housings (unlit dark red)
+    final Paint housingPaint = Paint()..color = const Color(0xFF7F0000);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        const Rect.fromLTWH(26, 76, 42, 16),
+        const Radius.circular(4),
+      ),
+      housingPaint,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(w - 68, 76, 42, 16),
+        const Radius.circular(4),
+      ),
+      housingPaint,
+    );
+
+    final picture = recorder.endRecording();
+    _carSprite = await picture.toImage(imgW, imgH);
+  }
+
 
   /// Renders the behind-the-car view at the bottom center of the screen
   void render(
@@ -256,30 +433,88 @@ class PlayerCar {
     required double screenHeight,
     required bool isOffRoad,
   }) {
-    final paint = Paint()..color = Colors.red;
-    final carWidth = screenWidth * 0.085;
-    final carHeight = screenHeight * 0.13;
+    final double centerX = screenWidth * 0.5;
+    final double baseY = screenHeight - 28.0;
+    const double drawW = 210.0;
+    const double drawH = 132.0;
 
-    final double bump = (isOffRoad && speed.abs() > 10)
-        ? sin(x + y) * 2.5
-        : 0.0;
+    // Subtle steering lean & off-road vibration
+    final double steerLean =
+        ((_keyRight ? 1.0 : 0.0) - (_keyLeft ? 1.0 : 0.0)) *
+        (speed.abs() / maxSpeed) *
+        0.045;
+    final double bumpY =
+        (isOffRoad && speed.abs() > 10) ? sin(x * 0.25 + y * 0.25) * 2.5 : 0.0;
 
-    double steerOffset = 0;
-    if (_keyLeft && speed != 0) steerOffset = -10;
-    if (_keyRight && speed != 0) steerOffset = 10;
-
-    final rect = Rect.fromCenter(
-      center: Offset(
-        (screenWidth * 0.5) + steerOffset,
-        (screenHeight * 0.86) + bump,
+    // Ground contact shadow
+    canvas.drawOval(
+      Rect.fromCenter(
+        center: Offset(centerX, baseY + 2),
+        width: drawW * 0.96,
+        height: 24,
       ),
-      width: carWidth,
-      height: carHeight,
+      Paint()..color = Colors.black.withValues(alpha: 0.42),
     );
 
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(rect, const Radius.circular(12)),
-      paint,
-    );
+    canvas.save();
+    canvas.translate(centerX, baseY + bumpY);
+    canvas.rotate(steerLean);
+
+    if (_carSprite != null) {
+      final Rect dstRect = Rect.fromLTWH(
+        -drawW * 0.5,
+        -drawH,
+        drawW,
+        drawH,
+      );
+      final Rect srcRect = Rect.fromLTWH(
+        0,
+        0,
+        _carSprite!.width.toDouble(),
+        _carSprite!.height.toDouble(),
+      );
+      canvas.drawImageRect(_carSprite!, srcRect, dstRect, Paint());
+
+      // Dynamic Brake Lights (bright red glow when holding Down/Brake)
+      final bool isBraking = _keyDown;
+      final Paint tailGlow = Paint()
+        ..color = isBraking
+            ? const Color(0xFFFF1744)
+            : const Color(0xFFD50000).withValues(alpha: 0.85);
+
+      const double sx = drawW / 240.0;
+      const double sy = drawH / 150.0;
+      final double lightY = -drawH + 76 * sy;
+
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(-drawW * 0.5 + 28 * sx, lightY, 38 * sx, 14 * sy),
+          const Radius.circular(3),
+        ),
+        tailGlow,
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(drawW * 0.5 - 66 * sx, lightY, 38 * sx, 14 * sy),
+          const Radius.circular(3),
+        ),
+        tailGlow,
+      );
+
+      // White Reverse Backup Lights when shifted into Gear R (gear == 0)
+      if (gear == 0) {
+        final Paint revPaint = Paint()..color = const Color(0xFFFFFDE7);
+        canvas.drawRect(
+          Rect.fromLTWH(-drawW * 0.5 + 54 * sx, lightY + 3 * sy, 10 * sx, 8 * sy),
+          revPaint,
+        );
+        canvas.drawRect(
+          Rect.fromLTWH(drawW * 0.5 - 64 * sx, lightY + 3 * sy, 10 * sx, 8 * sy),
+          revPaint,
+        );
+      }
+    }
+
+    canvas.restore();
   }
 }
