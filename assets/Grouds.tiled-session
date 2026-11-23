@@ -1,8 +1,8 @@
 {
     "activeFile": "tiles/city_map.tmx",
     "expandedProjectPaths": [
-        "tiles",
-        "."
+        ".",
+        "tiles"
     ],
     "fileStates": {
         "": {
@@ -31,11 +31,11 @@
             "scaleInDock": 1
         },
         "tiles/city_map.tmx": {
-            "scale": 0.25,
-            "selectedLayer": 2,
+            "scale": 0.5,
+            "selectedLayer": 1,
             "viewCenter": {
-                "x": 5462,
-                "y": 3440
+                "x": 6409,
+                "y": 6186
             }
         },
         "tiles/city_map.tmx#Ground": {

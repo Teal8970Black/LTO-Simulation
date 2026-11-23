@@ -299,10 +299,10 @@
   <object id="106" name="house" x="3120" y="7164">
    <point/>
   </object>
-  <object id="107" name="traffic_light_v_w" x="7068" y="7206">
+  <object id="107" name="traffic_light_v_s_n" x="7068" y="7206">
    <point/>
   </object>
-  <object id="109" name="traffic_light_e" x="6430" y="6570">
+  <object id="109" name="traffic_light_e_w" x="6430" y="6570">
    <point/>
   </object>
   <object id="110" name="big_school" x="1124" y="5412">
