@@ -102,8 +102,8 @@ class WorldProp {
   final bool isHorizontalRoad;
   final double facingAngle; // Direction the signal bulbs face (in radians)
   final int speedLimit; // Used by speedLimitSign (e.g., 30, 40, 60)
-  final bool
-  oneWayRight; // Used by oneWaySign (true = right arrow, false = left arrow)
+  final bool oneWayRight; // Used by oneWaySign (true = right arrow, false = left arrow)
+  final bool isTwoWay;
 
   WorldProp({
     required this.worldX,
@@ -115,6 +115,7 @@ class WorldProp {
     this.facingAngle = 0.0,
     this.speedLimit = 40,
     this.oneWayRight = true,
+    this.isTwoWay = false,
   });
 }
 
@@ -159,6 +160,13 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
   static const double cameraHeight = 118.0; // the camera height from the car
   static const double focalLength =
       290.0; //controls the perspecive and apparent object size
+
+      
+  bool _isTiledTwoWay(String rawType) {
+    final bool hasNS = rawType.contains('_n') && rawType.contains('_s');
+    final bool hasEW = rawType.contains('_e') && rawType.contains('_w');
+    return hasNS || hasEW;
+  }
 
 
 
@@ -299,7 +307,7 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
       tileSize: tileSize,
       playerX: playerCar.x,
       playerY: playerCar.y,
-      count: 18,
+      count: 50,
     );
 
   }

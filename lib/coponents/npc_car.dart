@@ -7,8 +7,14 @@ import 'traffic_light.dart';
 import 'scoring_system.dart';
 
 class NpcVehicle {
+  // Logical road-center anchor used for tile & intersection navigation
+  double gridX;
+  double gridY;
+
+  // Actual world position shifted to the right-hand lane (used for rendering & collisions)
   double worldX;
   double worldY;
+
   double angle; // Radians: 0 = East, pi/2 = South, pi = West, -pi/2 = North
   double speed;
   final Color bodyColor;
@@ -16,6 +22,8 @@ class NpcVehicle {
   double turnCooldown = 0.0;
 
   NpcVehicle({
+    required this.gridX,
+    required this.gridY,
     required this.worldX,
     required this.worldY,
     required this.angle,
@@ -29,6 +37,9 @@ class NpcTrafficManager {
   final List<NpcVehicle> vehicles = [];
   final Random _rand = Random();
 
+  /// Right-hand lane shift in world units (keeps oncoming cars separated on 64px+ roads)
+  static const double rightLaneOffset = 22.0;
+
   static const List<Color> _carColors = [
     Color(0xFFE53935), // Red Sedan
     Color(0xFF1E88E5), // Blue Hatchback
@@ -39,7 +50,16 @@ class NpcTrafficManager {
     Color(0xFFECEFF1), // White Sedan
   ];
 
-  /// Spawns AI vehicles on valid road tiles away from the player's starting spot
+  /// Computes the right-hand lane world coordinates from a road-center anchor
+  Offset _applyRightLaneOffset(double cx, double cy, double heading) {
+    final double rightAngle = heading + pi / 2;
+    return Offset(
+      cx + cos(rightAngle) * rightLaneOffset,
+      cy + sin(rightAngle) * rightLaneOffset,
+    );
+  }
+
+  /// Spawns AI vehicles in right-hand lanes away from the player's starting spot
   void spawnTraffic({
     required List<List<TileType>> worldGrid,
     required int mapRows,
@@ -49,6 +69,7 @@ class NpcTrafficManager {
     required double playerY,
     int count = 18,
   }) {
+    
     vehicles.clear();
     final List<Offset> validRoadSpawns = [];
 
@@ -65,16 +86,17 @@ class NpcTrafficManager {
       }
     }
 
+
     if (validRoadSpawns.isEmpty) return;
     validRoadSpawns.shuffle(_rand);
 
     for (final spawn in validRoadSpawns) {
       if (vehicles.length >= count) break;
 
-      // Keep at least 260 units between spawned AI cars
       final bool tooClose = vehicles.any(
-        (v) => hypot(v.worldX - spawn.dx, v.worldY - spawn.dy) < 260,
+        (v) => hypot(v.gridX - spawn.dx, v.gridY - spawn.dy) < 160,
       );
+
       if (tooClose) continue;
 
       final double initialAngle = _pickValidRoadDirection(
@@ -86,17 +108,29 @@ class NpcTrafficManager {
         tileSize: tileSize,
       );
 
+      final Offset lanePos = _applyRightLaneOffset(
+        spawn.dx,
+        spawn.dy,
+        initialAngle,
+      );
+
+      
+
       vehicles.add(
         NpcVehicle(
-          worldX: spawn.dx,
-          worldY: spawn.dy,
+          gridX: spawn.dx,
+          gridY: spawn.dy,
+          worldX: lanePos.dx,
+          worldY: lanePos.dy,
           angle: initialAngle,
           speed: 140.0,
           bodyColor: _carColors[_rand.nextInt(_carColors.length)],
           isJeepneyOrBus: _rand.nextInt(4) == 0,
         ),
       );
+      
     }
+    
   }
 
   bool _isDrivableRoad(TileType t) {
@@ -127,7 +161,7 @@ class NpcTrafficManager {
       if (excludeOppositeOf != null) {
         final double dot =
             cos(d) * cos(excludeOppositeOf) + sin(d) * sin(excludeOppositeOf);
-        if (dot < -0.8) continue; // Don't immediately U-turn
+        if (dot < -0.8) continue;
       }
 
       final double checkX = wx + cos(d) * tileSize * 1.1;
@@ -146,7 +180,7 @@ class NpcTrafficManager {
     return valid[_rand.nextInt(valid.length)];
   }
 
-  /// Updates every AI vehicle's speed, traffic light stops, obstacle avoidance & turns
+  /// Updates every AI vehicle's speed, traffic light stops, lane spacing & turns
   void update(
     double dt, {
     required List<List<TileType>> worldGrid,
@@ -163,7 +197,7 @@ class NpcTrafficManager {
     for (final v in vehicles) {
       if (v.turnCooldown > 0) v.turnCooldown -= dt;
 
-      // 1. Determine local zone speed limit (matching your road rules)
+      // 1. Determine local zone speed limit
       double targetMaxSpeed = 165.0; // ~50 KM/H default city road pace
       final Offset pos = Offset(v.worldX, v.worldY);
       for (final entry in scenarioZones.entries) {
@@ -178,13 +212,13 @@ class NpcTrafficManager {
 
       bool mustStop = false;
 
-      // 2. Stop for Red Traffic Lights facing this vehicle
+      // 2. Stop for Red/Yellow Traffic Lights facing this vehicle
       for (final prop in worldProps) {
         if (prop.kind != PropKind.trafficLight) continue;
         final double dx = prop.worldX - v.worldX;
         final double dy = prop.worldY - v.worldY;
         final double dist = sqrt(dx * dx + dy * dy);
-        if (dist > 160) continue;
+        if (dist > 170) continue;
 
         final double forwardDot =
             (dx * cos(v.angle) + dy * sin(v.angle)) / max(1.0, dist);
@@ -196,7 +230,7 @@ class NpcTrafficManager {
           playerY: v.worldY,
         );
 
-        if (forwardDot > 0.75 && lightFacingCar && dist < 130) {
+        if (forwardDot > 0.72 && lightFacingCar && dist < 140) {
           final LightColor signal = TrafficLightSystem.getActiveSignal(
             signalTimer,
             isHorizontalRoad: prop.isHorizontalRoad,
@@ -208,31 +242,35 @@ class NpcTrafficManager {
         }
       }
 
-      // 3. Brake if the PlayerCar or another NpcVehicle is directly ahead
+      // 3. Brake if the PlayerCar is directly ahead in the same lane
       if (!mustStop) {
         final double toPlayerX = playerX - v.worldX;
         final double toPlayerY = playerY - v.worldY;
         final double playerDist = sqrt(
           toPlayerX * toPlayerX + toPlayerY * toPlayerY,
         );
-        if (playerDist < 140) {
+        if (playerDist < 135) {
           final double dot =
               (toPlayerX * cos(v.angle) + toPlayerY * sin(v.angle)) /
               max(1.0, playerDist);
-          if (dot > 0.85) mustStop = true;
+          if (dot > 0.88) mustStop = true;
         }
       }
 
+      // 4. Brake for another NpcVehicle ahead in the SAME lane/direction
       if (!mustStop) {
         for (final other in vehicles) {
           if (identical(other, v)) continue;
           final double dx = other.worldX - v.worldX;
           final double dy = other.worldY - v.worldY;
           final double d = sqrt(dx * dx + dy * dy);
-          if (d < 135) {
-            final double dot =
+          if (d < 130) {
+            final double forwardDot =
                 (dx * cos(v.angle) + dy * sin(v.angle)) / max(1.0, d);
-            if (dot > 0.85) {
+            final double sameDirDot =
+                cos(v.angle) * cos(other.angle) +
+                sin(v.angle) * sin(other.angle);
+            if (forwardDot > 0.90 && sameDirDot > 0.5) {
               mustStop = true;
               break;
             }
@@ -240,7 +278,7 @@ class NpcTrafficManager {
         }
       }
 
-      // 4. Smooth acceleration or braking
+      // 5. Smooth acceleration or braking
       if (mustStop) {
         v.speed = max(0.0, v.speed - 360.0 * dt);
       } else if (v.speed < targetMaxSpeed) {
@@ -249,17 +287,16 @@ class NpcTrafficManager {
         v.speed = max(targetMaxSpeed, v.speed - 200.0 * dt);
       }
 
-      // 5. Look ahead for road end or intersection turns
-      final double lookAheadX = v.worldX + cos(v.angle) * (tileSize * 0.85);
-      final double lookAheadY = v.worldY + sin(v.angle) * (tileSize * 0.85);
+      // 6. Navigate along the logical road-center grid
+      final double lookAheadX = v.gridX + cos(v.angle) * (tileSize * 0.85);
+      final double lookAheadY = v.gridY + sin(v.angle) * (tileSize * 0.85);
       final TileType aheadTile = getTileAtWorld(lookAheadX, lookAheadY);
-      final TileType currentTile = getTileAtWorld(v.worldX, v.worldY);
+      final TileType currentTile = getTileAtWorld(v.gridX, v.gridY);
 
       if (!_isDrivableRoad(aheadTile)) {
-        // Road ended or curved—pick a valid connected road direction
         v.angle = _pickValidRoadDirection(
-          v.worldX,
-          v.worldY,
+          v.gridX,
+          v.gridY,
           worldGrid: worldGrid,
           mapRows: mapRows,
           mapCols: mapCols,
@@ -270,10 +307,9 @@ class NpcTrafficManager {
       } else if (currentTile == TileType.intersection &&
           v.turnCooldown <= 0 &&
           _rand.nextDouble() < 0.04) {
-        // Randomly choose a valid branch at intersections
         v.angle = _pickValidRoadDirection(
-          v.worldX,
-          v.worldY,
+          v.gridX,
+          v.gridY,
           worldGrid: worldGrid,
           mapRows: mapRows,
           mapCols: mapCols,
@@ -283,15 +319,24 @@ class NpcTrafficManager {
         v.turnCooldown = 2.0;
       }
 
-      // 6. Move vehicle
-      v.worldX = (v.worldX + cos(v.angle) * v.speed * dt).clamp(
+      // 7. Advance logical grid position, then project onto the right-hand lane
+      v.gridX = (v.gridX + cos(v.angle) * v.speed * dt).clamp(
         tileSize,
         (mapCols - 2) * tileSize,
       );
-      v.worldY = (v.worldY + sin(v.angle) * v.speed * dt).clamp(
+      v.gridY = (v.gridY + sin(v.angle) * v.speed * dt).clamp(
         tileSize,
         (mapRows - 2) * tileSize,
       );
+      final Offset targetLanePos = _applyRightLaneOffset(
+        v.gridX,
+        v.gridY,
+        v.angle,
+      );
+      // Smoothly interpolate into the new right-hand lane after turning corners
+      final double lerpFactor = min(1.0, 8.0 * dt);
+      v.worldX += (targetLanePos.dx - v.worldX) * lerpFactor;
+      v.worldY += (targetLanePos.dy - v.worldY) * lerpFactor;
     }
   }
 
@@ -304,14 +349,11 @@ class NpcTrafficManager {
     required double scale,
     required double playerAngle,
   }) {
-    // Relative angle between the player's camera and the NPC car's heading
     double relAngle = (vehicle.angle - playerAngle) % (2 * pi);
     if (relAngle > pi) relAngle -= 2 * pi;
     if (relAngle < -pi) relAngle += 2 * pi;
-
     final bool isSideView = relAngle.abs() > 0.65 && relAngle.abs() < 2.45;
     final bool isFacingPlayer = relAngle.abs() >= 2.45;
-
     final double baseW = isSideView
         ? (vehicle.isJeepneyOrBus ? 145.0 : 112.0)
         : (vehicle.isJeepneyOrBus ? 82.0 : 72.0);
