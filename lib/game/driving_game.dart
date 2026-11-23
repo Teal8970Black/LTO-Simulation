@@ -30,6 +30,7 @@ import '../coponents/one_way.dart';
 import '../coponents/no_u_turn.dart';
 import '../coponents/school_zone.dart';
 import '../coponents/pedestrian_crossing.dart';
+import '../coponents/npc_car.dart';
 
 
 //this inherits functionalities inside FlameGame (e.g. Updating the game,Rendering Objects, managing components, handling the game lifecycle)
@@ -141,6 +142,7 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
 
   final PlayerCar playerCar = PlayerCar(); // imported from the car.dart
   final NpcManager _npcManager = NpcManager(); //imported from the npc.dart
+    final NpcTrafficManager _trafficManager = NpcTrafficManager();
   final ScoringSystem scoringSystem = ScoringSystem();
   final ScenarioManager scenarioManager = ScenarioManager();
   final Map<String, Rect> scenarioZones = {};
@@ -180,6 +182,8 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
     );
     scenarioManager.startNewExam(scoringSystem, scenarioZones);
   }
+
+  
 
 
   //this function obtains the graphics for the structures
@@ -287,6 +291,17 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
       mapCols: mapCols,
       tileSize: tileSize,
     );
+
+    _trafficManager.spawnTraffic(
+      worldGrid: worldGrid,
+      mapRows: mapRows,
+      mapCols: mapCols,
+      tileSize: tileSize,
+      playerX: playerCar.x,
+      playerY: playerCar.y,
+      count: 18,
+    );
+
   }
 
   /// Helper to parse sign/light facing direction from Tiled rotation or name suffix (_n, _s, _e, _w)
@@ -916,6 +931,21 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
           : null,
     );
 
+    _trafficManager.update(
+      safeDt,
+      worldGrid: worldGrid,
+      mapRows: mapRows,
+      mapCols: mapCols,
+      tileSize: tileSize,
+      getTileAtWorld: getTileAtWorld,
+      worldProps: worldProps,
+      scenarioZones: scenarioZones,
+      signalTimer: _signalTimer,
+      playerX: playerCar.x,
+      playerY: playerCar.y,
+    );
+
+
     if (scenarioManager.isExamFinished) {
       findGame()?.overlays.add('ExamResultOverlay');
     }
@@ -1084,6 +1114,30 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
         }
       }
     }
+    for (final car in _trafficManager.vehicles) {
+      final double dx = car.worldX - camX;
+      final double dy = car.worldY - camY;
+      final double forwardDist = dx * cosA + dy * sinA;
+      final double lateralDist = -dx * sinA + dy * cosA;
+      if (forwardDist > 18 && forwardDist < 2400) {
+        final double sy = (cameraHeight * focalLength) / forwardDist;
+        final double screenY = horizonY + sy;
+        final double screenX =
+            (width * 0.5) + (lateralDist * focalLength) / forwardDist;
+        final double scale = focalLength / forwardDist;
+        if (screenX > -120 && screenX < width + 120) {
+          renderList.add({
+            'dist': forwardDist,
+            'x': screenX,
+            'y': screenY,
+            'scale': scale,
+            'type': 'car',
+            'data': car,
+          });
+        }
+      }
+    }
+
     renderList.sort(
       (a, b) => (b['dist'] as double).compareTo(a['dist'] as double),
     );
@@ -1098,6 +1152,15 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
           x: x,
           baseY: baseY,
           scale: scale,
+        );
+      } else if (item['type'] == 'car') {
+        _trafficManager.drawSingleVehicle(
+          canvas,
+          vehicle: item['data'] as NpcVehicle,
+          x: x,
+          baseY: baseY,
+          scale: scale,
+          playerAngle: playerCar.angle,
         );
       } else {
         final WorldProp prop = item['data'];

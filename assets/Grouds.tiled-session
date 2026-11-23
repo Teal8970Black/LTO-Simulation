@@ -31,11 +31,11 @@
             "scaleInDock": 1
         },
         "tiles/city_map.tmx": {
-            "scale": 0.33,
-            "selectedLayer": 1,
+            "scale": 0.25,
+            "selectedLayer": 2,
             "viewCenter": {
-                "x": 4225.757575757576,
-                "y": 5309.090909090909
+                "x": 5462,
+                "y": 3440
             }
         },
         "tiles/city_map.tmx#Ground": {
