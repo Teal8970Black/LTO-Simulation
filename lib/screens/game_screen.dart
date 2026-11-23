@@ -1,11 +1,15 @@
 import 'package:flame/game.dart';
 import 'package:flutter/material.dart';
+
 import '../game/driving_game.dart';
 import '../coponents/scenarios.dart';
+
 import 'package:appdev_final/main_menu.dart';
 
 class GameScreen extends StatefulWidget {
-  const GameScreen({super.key});
+  final String username;
+
+  const GameScreen({super.key, required this.username});
 
   @override
   State<GameScreen> createState() => _GameScreenState();
@@ -98,8 +102,8 @@ class _GameScreenState extends State<GameScreen> {
                                   color: s >= 80
                                       ? Colors.greenAccent
                                       : (s >= 60
-                                          ? Colors.amberAccent
-                                          : Colors.redAccent),
+                                            ? Colors.amberAccent
+                                            : Colors.redAccent),
                                   fontWeight: FontWeight.bold,
                                 ),
                               ),
@@ -118,12 +122,7 @@ class _GameScreenState extends State<GameScreen> {
                               padding: const EdgeInsets.symmetric(vertical: 14),
                             ),
                             onPressed: () {
-                              Navigator.of(context).pushAndRemoveUntil(
-                                MaterialPageRoute(
-                                  builder: (_) => const MainMenu(),
-                                ),
-                                (route) => false,
-                              );
+                              Navigator.of(context).pop();
                             },
                             child: const Text(
                               'BACK TO MAIN MENU',

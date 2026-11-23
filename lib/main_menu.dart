@@ -4,7 +4,9 @@ import 'screens/game_screen.dart';
 import 'screens/tutorial.dart';
 
 class MainMenu extends StatelessWidget {
-  const MainMenu({super.key});
+  final String username;
+  const MainMenu({super.key, required this.username});
+
 
   @override
   Widget build(BuildContext context) {
@@ -30,24 +32,39 @@ class MainMenu extends StatelessWidget {
 
                     const SizedBox(height: 15),
 
-                    const Text(
-                      "LTO Drive Simulator",
+                    // const Text(
+                    //   "LTO Drive Simulator",
+                    //   textAlign: TextAlign.center,
+                    //   style: TextStyle(
+                    //     color: Colors.white,
+                    //     fontSize: 32,
+                    //     fontWeight: FontWeight.bold,
+                    //   ),
+                    // ),
+
+                    // const SizedBox(height: 10),
+
+                    // const Text(
+                    //   "Learn. Drive. Pass.",
+                    //   style: TextStyle(color: Colors.grey, fontSize: 16),
+                    // ),
+
+                    // const SizedBox(height: 50),
+
+                    Text(
+                      'Welcome, $username!',
                       textAlign: TextAlign.center,
-                      style: TextStyle(
+                      style: const TextStyle(
                         color: Colors.white,
-                        fontSize: 32,
+                        fontSize: 26,
                         fontWeight: FontWeight.bold,
                       ),
                     ),
-
-                    const SizedBox(height: 10),
-
+                    const SizedBox(height: 6),
                     const Text(
-                      "Learn. Drive. Pass.",
-                      style: TextStyle(color: Colors.grey, fontSize: 16),
+                      'Choose where you want to begin',
+                      style: TextStyle(color: Colors.white70, fontSize: 14),
                     ),
-
-                    const SizedBox(height: 50),
 
                     _menuButton(
                       context,
@@ -58,7 +75,7 @@ class MainMenu extends StatelessWidget {
                         Navigator.push(
                           context,
                           MaterialPageRoute(
-                            builder: (context) => const GameScreen(),
+                            builder: (context) => GameScreen(username: username),
                           ),
                         );
                       },

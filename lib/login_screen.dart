@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 import 'database_helper.dart';
-import 'main_menu_screen.dart';
+// import 'main_menu_screen.dart';
 import 'signup_screen.dart';
+import 'main_menu.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -54,7 +55,7 @@ class _LoginScreenState extends State<LoginScreen> {
       Navigator.pushReplacement(
         context,
         MaterialPageRoute(
-          builder: (_) => MainMenuScreen(username: username),
+          builder: (_) => MainMenu(username: username),
         ),
       );
     } catch (e) {
