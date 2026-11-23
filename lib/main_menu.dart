@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'screens/game_screen.dart';
 import 'screens/tutorial.dart';
+import 'manual_screen.dart';
 
 class MainMenu extends StatelessWidget {
   final String username;
@@ -114,7 +115,13 @@ class MainMenu extends StatelessWidget {
                       text: "TRAFFIC SIGNS",
                       icon: Icons.menu_book,
                       color: Colors.blue,
-                      onPressed: () {},
+                      onPressed: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (context) => const ManualScreen(),
+                          )
+                        );
+                      },
                     ),
 
                     const SizedBox(height: 15),
