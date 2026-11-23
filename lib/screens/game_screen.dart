@@ -4,8 +4,6 @@ import 'package:flutter/material.dart';
 import '../game/driving_game.dart';
 import '../coponents/scenarios.dart';
 
-import 'package:appdev_final/main_menu.dart';
-
 class GameScreen extends StatefulWidget {
   final String username;
 
