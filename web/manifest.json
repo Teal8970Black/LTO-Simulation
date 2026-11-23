@@ -1,6 +1,6 @@
 {
-    "name": "lto_final_appdev_project",
-    "short_name": "lto_final_appdev_project",
+    "name": "appdev_final",
+    "short_name": "appdev_final",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",

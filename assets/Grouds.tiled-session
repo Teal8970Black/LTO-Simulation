@@ -1,0 +1,67 @@
+{
+    "activeFile": "tiles/city_map.tmx",
+    "expandedProjectPaths": [
+        "tiles",
+        "."
+    ],
+    "fileStates": {
+        "": {
+            "scaleInDock": 1
+        },
+        "D:/ALan Ranzie/Alan Ranz Domingo/Flutter yeh/Flutter projects/first_flutter_app/assets/tiles/Groundds.tmx": {
+            "scale": 0.33,
+            "selectedLayer": 0,
+            "viewCenter": {
+                "x": 4013.6363636363635,
+                "y": 3803.030303030303
+            }
+        },
+        "D:/ALan Ranzie/Alan Ranz Domingo/Flutter yeh/Flutter projects/first_flutter_app/assets/tiles/Groundds.tmx#Ground": {
+            "scaleInDock": 0.5
+        },
+        "Groundds.tmx": {
+            "scale": 0.11627604166666666,
+            "selectedLayer": 0,
+            "viewCenter": {
+                "x": 3840.000000000001,
+                "y": 3835.699888017917
+            }
+        },
+        "Groundds.tmx#Ground": {
+            "scaleInDock": 1
+        },
+        "tiles/city_map.tmx": {
+            "scale": 0.25,
+            "selectedLayer": 2,
+            "viewCenter": {
+                "x": 5462,
+                "y": 3440
+            }
+        },
+        "tiles/city_map.tmx#Ground": {
+            "scaleInDock": 0.5
+        },
+        "tiles/city_map.tmx#new_grounds": {
+            "scaleInDock": 0.5
+        }
+    },
+    "last.imagePath": "D:/ALan Ranzie/Alan Ranz Domingo/Flutter yeh/Flutter projects/first_flutter_app/assets/tiles",
+    "map.height": 120,
+    "map.lastUsedFormat": "tmx",
+    "map.tileHeight": 64,
+    "map.tileWidth": 64,
+    "map.width": 120,
+    "openFiles": [
+        "tiles/city_map.tmx"
+    ],
+    "project": "Grouds.tiled-project",
+    "recentFiles": [
+        "tiles/city_map.tmx",
+        "Groundds.tmx"
+    ],
+    "tileset.embedInMap": true,
+    "tileset.tileSize": {
+        "height": 64,
+        "width": 64
+    }
+}

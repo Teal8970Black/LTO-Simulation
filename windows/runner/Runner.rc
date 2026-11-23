@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "com.example" "\0"
-            VALUE "FileDescription", "lto_final_appdev_project" "\0"
+            VALUE "FileDescription", "appdev_final" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "lto_final_appdev_project" "\0"
+            VALUE "InternalName", "appdev_final" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 com.example. All rights reserved." "\0"
-            VALUE "OriginalFilename", "lto_final_appdev_project.exe" "\0"
-            VALUE "ProductName", "lto_final_appdev_project" "\0"
+            VALUE "OriginalFilename", "appdev_final.exe" "\0"
+            VALUE "ProductName", "appdev_final" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END
