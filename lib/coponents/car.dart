@@ -31,11 +31,52 @@ class PlayerCar {
   /// Current speed converted to a 0–120 KM/H scale for the speedometer
   int get displayKmh => ((speed.abs() / maxSpeed) * 120).round();
 
+  
+  int gear = 1; // 0 = Reverse (R), 1..6 = Forward Gears
+  bool _nWasPressed = false;
+  bool _mWasPressed = false;
+
+  // Max speed (in KM/H) for each gear (index 0 = Reverse)
+  static const List<int> gearMaxKmh = [
+    20,  // Gear 0 (R - Reverse)
+    20,  // Gear 1
+    30,  // Gear 2
+    40,  // Gear 3
+    60,  // Gear 4
+    80,  // Gear 5
+    100, // Gear 6
+  ];
+
+  // Acceleration multiplier per gear
+  static const List<double> gearAccelFactor = [
+    0.75, // Gear 0 (R - Reverse)
+    1.15, // Gear 1
+    1.05, // Gear 2
+    0.95, // Gear 3
+    0.85, // Gear 4
+    0.75, // Gear 5
+    0.65, // Gear 6
+  ];
+
   /// Current transmission gear label ('D', 'R', or 'N')
-  String get currentGear => speed > 1 ? 'D' : (speed < -1 ? 'R' : 'N');
+  String get currentGear => gear == 0 ? 'R' : '$gear';
 
   /// Handles both WASD and Arrow keys for driving
   bool handleKeyEvent(Set<LogicalKeyboardKey> keysPressed) {
+    final bool nPressed = keysPressed.contains(LogicalKeyboardKey.keyN);
+    final bool mPressed = keysPressed.contains(LogicalKeyboardKey.keyM);
+
+    if (nPressed && !_nWasPressed) {
+      gear = (gear - 1).clamp(0, 6);
+    }
+    if (mPressed && !_mWasPressed) {
+      gear = (gear + 1).clamp(0, 6);
+    }
+
+    _nWasPressed = nPressed;
+    _mWasPressed = mPressed;
+
+
     _keyUp =
         keysPressed.contains(LogicalKeyboardKey.keyW) ||
         keysPressed.contains(LogicalKeyboardKey.arrowUp);
@@ -107,16 +148,47 @@ class PlayerCar {
     required int mapRows,
     required double tileSize,
   }) {
-    // Acceleration & braking
+    // Convert the active gear's KM/H limit into internal speed units
+    // Matches `int get displayKmh => ((speed.abs() / maxSpeed) * 120).round();`
+    final double accelMult = gearAccelFactor[gear];
+    final double gearCapSpeed = isOffRoad
+        ? offRoadMaxSpeed
+        : (gearMaxKmh[gear] / 120.0) * maxSpeed;
+
+    // Dedicated Throttle (_keyUp) & Brake (_keyDown)
     if (_keyUp) {
-      speed += accel * dt;
-    } else if (_keyDown) {
-      if (speed > 0) {
-        speed -= braking * dt;
+      if (gear == 0) {
+        // Reverse Gear (R): throttle accelerates backward up to Gear R cap
+        if (speed > 0) {
+          speed = max(0, speed - braking * dt);
+        } else {
+          final double targetRev = max(maxReverseSpeed, -gearCapSpeed);
+          if (speed > targetRev) {
+            speed = max(targetRev, speed - (accel * accelMult) * dt);
+          } else {
+            speed = min(targetRev, speed + (accel * 0.8) * dt);
+          }
+        }
       } else {
-        speed -= accel * 0.5 * dt;
+        // Forward Gears (1..6): throttle accelerates forward up to selected gear cap
+        if (speed < 0) {
+          speed = min(0, speed + braking * dt);
+        } else if (speed < gearCapSpeed) {
+          speed = min(gearCapSpeed, speed + (accel * accelMult) * dt);
+        } else {
+          // Smooth engine braking if downshifted from a higher speed
+          speed = max(gearCapSpeed, speed - (accel * 0.8) * dt);
+        }
+      }
+    } else if (_keyDown) {
+      // Brake pedal slows the car down toward 0 from either direction
+      if (speed > 0) {
+        speed = max(0, speed - braking * dt);
+      } else if (speed < 0) {
+        speed = min(0, speed + braking * dt);
       }
     } else {
+      // Natural coasting friction
       if (speed > 0) {
         speed = max(0, speed - friction * dt);
       } else if (speed < 0) {
@@ -124,9 +196,11 @@ class PlayerCar {
       }
     }
 
-    // Off-road drag when driving on grass or sidewalk
-    if (isOffRoad && speed > offRoadMaxSpeed) {
-      speed = max(offRoadMaxSpeed, speed - offRoadDrag * dt);
+    // Off-road drag when driving forward or backward on grass/sidewalk
+    if (isOffRoad && speed.abs() > offRoadMaxSpeed) {
+      speed = speed > 0
+          ? max(offRoadMaxSpeed, speed - offRoadDrag * dt)
+          : min(-offRoadMaxSpeed, speed + offRoadDrag * dt);
     }
     speed = speed.clamp(maxReverseSpeed, maxSpeed);
 
@@ -148,7 +222,14 @@ class PlayerCar {
 
     bool hitBuilding = false;
     for (final prop in worldProps) {
-      if (prop.kind != PropKind.trafficLight && prop.kind != PropKind.tree) {
+      if (prop.kind != PropKind.trafficLight &&
+          prop.kind != PropKind.stopSign &&
+          prop.kind != PropKind.speedLimitSign &&
+          prop.kind != PropKind.oneWaySign &&
+          prop.kind != PropKind.noUTurnSign &&
+          prop.kind != PropKind.schoolZoneSign &&
+          prop.kind != PropKind.pedestrianCrossingSign &&
+          prop.kind != PropKind.tree) {
         final double dx = nextX - prop.worldX;
         final double dy = nextY - prop.worldY;
         if (dx.abs() < prop.worldWidth * 0.35 &&
@@ -166,6 +247,7 @@ class PlayerCar {
       y = nextY.clamp(0, (mapRows - 1) * tileSize);
     }
   }
+
 
   /// Renders the behind-the-car view at the bottom center of the screen
   void render(

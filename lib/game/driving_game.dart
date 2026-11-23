@@ -2,6 +2,12 @@ import 'dart:math';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+// Scenario Manager
+import '../coponents/scenarios.dart';
+
+// Scoring system
+import '../coponents/scoring_system.dart';
+
 import 'package:flame/components.dart';
 import 'package:flame/events.dart';
 import 'package:flame/game.dart';
@@ -22,16 +28,26 @@ import '../coponents/stop_sign.dart';
 import '../coponents/speed_limit_sign.dart';
 import '../coponents/one_way.dart';
 import '../coponents/no_u_turn.dart';
+import '../coponents/school_zone.dart';
+import '../coponents/pedestrian_crossing.dart';
+
 
 //this inherits functionalities inside FlameGame (e.g. Updating the game,Rendering Objects, managing components, handling the game lifecycle)
 class Pseudo3DTiledSimulator extends FlameGame
     with HasKeyboardHandlerComponents {
+
+  late final LTODrivingSim drivingSim;
   //with HasKeyboardHandlerComponents is a mixin that allows a class to acquire additional functionability without inheriting from other class.
   // It enables keyboard-handler support for game components. Basically it tell it to listn for keyboard presses.
   @override
   Future<void> onLoad() async {
     //onload is a lifecycle method called it runs once and adds the actual world into the game.
-    add(LTODrivingSim());
+    drivingSim = LTODrivingSim();
+    add(drivingSim);
+  }
+  void resetExam() {
+    overlays.remove('ExamResultOverlay');
+    drivingSim.resetExam();
   }
 }
 
@@ -53,11 +69,16 @@ enum TileType {
 
 //Same here. It Identifies objects placed in the game
 enum PropKind {
+  // components
   trafficLight,
   stopSign,
   speedLimitSign,
   oneWaySign,
   noUTurnSign,
+  schoolZoneSign,
+  pedestrianCrossingSign,
+
+  // stuctures
   house,
   shop,
   apartment,
@@ -67,6 +88,7 @@ enum PropKind {
   hotel,
   tree,
 }
+
 
 //This is a container holding the exact world X & Y coordinates, size, and type of a signle building, tree or traffic light.
 //later to be called when placing structures. (reusable)
@@ -119,6 +141,10 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
 
   final PlayerCar playerCar = PlayerCar(); // imported from the car.dart
   final NpcManager _npcManager = NpcManager(); //imported from the npc.dart
+  final ScoringSystem scoringSystem = ScoringSystem();
+  final ScenarioManager scenarioManager = ScenarioManager();
+  final Map<String, Rect> scenarioZones = {};
+
   double _signalTimer = 0.0; //tracks the elapse time for the traffic light
 
   ui.Image? _worldTexture;
@@ -132,6 +158,8 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
   static const double focalLength =
       290.0; //controls the perspecive and apparent object size
 
+
+
   //This runs 5 setup steps in order when LTODrivingSim is loaded
   @override
   Future<void> onLoad() async {
@@ -140,7 +168,19 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
     await loadTiledMap(); //read the tiled map and converts its information into the game's internal grid
     await _bakeWorldTexture(); //creates the ground texture used by the psuedo-3d rendering system
     _bakeMiniMap(); //creates minimap image.
+    scenarioManager.startNewExam(scoringSystem, scenarioZones);
   }
+
+  void resetExam() {
+    playerCar.spawnOnRoad(
+      worldGrid: worldGrid,
+      mapRows: mapRows,
+      mapCols: mapCols,
+      tileSize: tileSize,
+    );
+    scenarioManager.startNewExam(scoringSystem, scenarioZones);
+  }
+
 
   //this function obtains the graphics for the structures
   //For example in the line 125, It will store the created visual image of the house from HouseSpirtes dart file and stores it in the sprite dictionary under the key PropKind.house
@@ -237,7 +277,7 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
       mapRows: mapRows,
       mapCols: mapCols,
       tileSize: tileSize,
-      count: 35,
+      count: 355,
     );
 
     // Tells the playerCar from car.dart to spawn the car on the road
@@ -326,7 +366,7 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
               worldHeight: 210,
             ),
           );
-        } else if (rawType.contains('school')) {
+        } else if (rawType.contains('big_school')) {
           foundBuildings = true;
           worldProps.add(
             WorldProp(
@@ -440,7 +480,58 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
               facingAngle: _parseTiledFacingAngle(obj, rawType),
             ),
           );
+        } else if (rawType.startsWith('school_zone')) {
+          worldProps.add(
+            WorldProp(
+              worldX: centerX,
+              worldY: centerY,
+              kind: PropKind.schoolZoneSign,
+              worldWidth: 46,
+              worldHeight: 135,
+              facingAngle: _parseTiledFacingAngle(obj, rawType),
+            ),
+          );
+        } else if (rawType.startsWith('pedestrian_crossing') ||
+            rawType.startsWith('ped_crossing')) {
+          worldProps.add(
+            WorldProp(
+              worldX: centerX,
+              worldY: centerY,
+              kind: PropKind.pedestrianCrossingSign,
+              worldWidth: 46,
+              worldHeight: 135,
+              facingAngle: _parseTiledFacingAngle(obj, rawType),
+            ),
+          );
+        } else if (rawType.startsWith('zone_')) {
+          final polygonElements = obj.findElements('polygon');
+          if (polygonElements.isNotEmpty) {
+            final String pointsStr =
+                polygonElements.first.getAttribute('points') ?? '';
+            double minX = double.infinity;
+            double minY = double.infinity;
+            double maxX = double.negativeInfinity;
+            double maxY = double.negativeInfinity;
+
+            for (final pair in pointsStr.trim().split(' ')) {
+              final coords = pair.split(',');
+              if (coords.length == 2) {
+                final double px = ox + (double.tryParse(coords[0]) ?? 0);
+                final double py = oy + (double.tryParse(coords[1]) ?? 0);
+                if (px < minX) minX = px;
+                if (py < minY) minY = py;
+                if (px > maxX) maxX = px;
+                if (py > maxY) maxY = py;
+              }
+            }
+            if (minX.isFinite && minY.isFinite) {
+              scenarioZones[rawType] = Rect.fromLTRB(minX, minY, maxX, maxY);
+            }
+          } else {
+            scenarioZones[rawType] = Rect.fromLTWH(ox, oy, ow, oh);
+          }
         }
+
       }
     }
     return foundBuildings;
@@ -746,6 +837,8 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
           prop.kind != PropKind.speedLimitSign &&
           prop.kind != PropKind.oneWaySign &&
           prop.kind != PropKind.noUTurnSign &&
+          prop.kind != PropKind.schoolZoneSign &&
+          prop.kind != PropKind.pedestrianCrossingSign &&
           prop.kind != PropKind.tree) {
         final double mx = (prop.worldX / (mapCols * tileSize)) * miniMapSize;
         final double my = (prop.worldY / (mapRows * tileSize)) * miniMapSize;
@@ -780,6 +873,8 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
   @override
   void update(double dt) {
     super.update(dt);
+    if (scenarioManager.isExamFinished) return;
+
     final double safeDt = dt.clamp(0.0, 0.05);
     _signalTimer += safeDt;
     _npcManager.update(
@@ -795,7 +890,37 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
       mapRows: mapRows,
       tileSize: tileSize,
     );
+
+    final Rect playerRect = Rect.fromCenter(
+      center: Offset(playerCar.x, playerCar.y),
+      width: 36,
+      height: 36,
+    );
+    scenarioManager.update(
+      safeDt,
+      playerCarRect: playerRect,
+      scenarioZones: scenarioZones,
+      scoringSystem: scoringSystem,
+    );
+    scoringSystem.update(
+      safeDt,
+      playerCar: playerCar,
+      worldProps: worldProps,
+      npcs: _npcManager.npcs,
+      signalTimer: _signalTimer,
+      isOffRoad: isOffRoad,
+      getTileAtWorld: getTileAtWorld,
+      scenarioZones: scenarioZones,
+      activeScenarioId: scenarioManager.isInActiveZone
+          ? scenarioManager.currentQuest?.scenario.id
+          : null,
+    );
+
+    if (scenarioManager.isExamFinished) {
+      findGame()?.overlays.add('ExamResultOverlay');
+    }
   }
+
 
   @override
   void render(Canvas canvas) {
@@ -812,6 +937,8 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
       isOffRoad: isOffRoad,
     );
     drawHUD(canvas);
+    scoringSystem.renderHUD(canvas, width);
+    scenarioManager.renderTaskPanel(canvas, width);
     drawMiniMap(canvas, width);
   }
 
@@ -1056,6 +1183,37 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
             scale: scale,
             isFacingPlayer: facingPlayer,
           );
+        } else if (prop.kind == PropKind.schoolZoneSign) {
+          final bool facingPlayer = SchoolZoneSignComponent.isPointingAtPlayer(
+            signX: prop.worldX,
+            signY: prop.worldY,
+            facingAngle: prop.facingAngle,
+            playerX: playerCar.x,
+            playerY: playerCar.y,
+          );
+          SchoolZoneSignComponent.drawSchoolZoneSign(
+            canvas,
+            x: x,
+            baseY: baseY,
+            scale: scale,
+            isFacingPlayer: facingPlayer,
+          );
+        } else if (prop.kind == PropKind.pedestrianCrossingSign) {
+          final bool facingPlayer =
+              PedestrianCrossingSignComponent.isPointingAtPlayer(
+                signX: prop.worldX,
+                signY: prop.worldY,
+                facingAngle: prop.facingAngle,
+                playerX: playerCar.x,
+                playerY: playerCar.y,
+              );
+          PedestrianCrossingSignComponent.drawPedestrianCrossingSign(
+            canvas,
+            x: x,
+            baseY: baseY,
+            scale: scale,
+            isFacingPlayer: facingPlayer,
+          );
         } else {
           final ui.Image? sprite = _propSprites[prop.kind];
           if (sprite != null) {
@@ -1090,7 +1248,7 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
 
   void drawHUD(Canvas canvas) {
     final bgRect = RRect.fromRectAndRadius(
-      const Rect.fromLTWH(24, 24, 175, 76),
+      const Rect.fromLTWH(24, 24, 195, 100),
       const Radius.circular(12),
     );
     canvas.drawRRect(
@@ -1109,19 +1267,53 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
       ),
       textDirection: TextDirection.ltr,
     )..layout();
-    speedPainter.paint(canvas, const Offset(38, 34));
+    speedPainter.paint(canvas, const Offset(38, 30));
+
     final gearPainter = TextPainter(
       text: TextSpan(
         text: '${playerCar.currentGear} • KM/H',
         style: const TextStyle(
           color: Colors.greenAccent,
-          fontSize: 12,
+          fontSize: 13,
           fontWeight: FontWeight.bold,
         ),
       ),
       textDirection: TextDirection.ltr,
     )..layout();
-    gearPainter.paint(canvas, const Offset(115, 46));
+    gearPainter.paint(canvas, const Offset(115, 44));
+
+    // Dedicated R + 1..6 Gear Strip (current gear always lit up green)
+    const List<String> gearLabels = ['R', '1', '2', '3', '4', '5', '6'];
+    for (int g = 0; g < gearLabels.length; g++) {
+      final bool isSelected = playerCar.gear == g;
+      final double gx = 34.0 + g * 25.0;
+      const double gy = 74.0;
+
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(gx, gy, 21, 18),
+          const Radius.circular(4),
+        ),
+        Paint()..color = isSelected ? Colors.greenAccent : Colors.white12,
+      );
+
+      final gPainter = TextPainter(
+        text: TextSpan(
+          text: gearLabels[g],
+          style: TextStyle(
+            color: isSelected ? Colors.black : Colors.white70,
+            fontSize: 11,
+            fontWeight: FontWeight.w900,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      gPainter.paint(
+        canvas,
+        Offset(gx + (21 - gPainter.width) / 2, gy + 2),
+      );
+    }
+
   }
 
   void drawMiniMap(Canvas canvas, double width) {
