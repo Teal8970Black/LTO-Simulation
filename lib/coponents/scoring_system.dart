@@ -34,8 +34,6 @@ class ScoringSystem {
   int? _signOverrideLimit;
   Offset? _signOverrideOrigin;
 
-
-
   final List<ViolationRecord> violations = [];
 
   // Active HUD banner when a violation happens
@@ -49,10 +47,14 @@ class ScoringSystem {
   double _speedViolationCooldown = 0.0;
   double _offRoadCooldown = 0.0;
   double _pedestrianCooldown = 0.0;
+  double _roadMarkingCooldown = 0.0;
+
+  // Track previous lateral side inside white_solid zones to detect illegal lane changes
+  RoadMarkingZone? _lastRoadZone;
+  bool? _wasOnPositiveSideOfSolidWhite;
 
   bool get isPassed => score >= 80;
 
-  // Add these fields to ScoringSystem:
   double _yellowBoxStopTimer = 0.0;
   double _scenarioRuleCooldown = 0.0;
   bool _reachedExpresswaySpeed = false;
@@ -72,6 +74,9 @@ class ScoringSystem {
     _speedViolationCooldown = 0.0;
     _offRoadCooldown = 0.0;
     _pedestrianCooldown = 0.0;
+    _roadMarkingCooldown = 0.0;
+    _lastRoadZone = null;
+    _wasOnPositiveSideOfSolidWhite = null;
     _yellowBoxStopTimer = 0.0;
     _scenarioRuleCooldown = 0.0;
     _reachedExpresswaySpeed = false;
@@ -87,6 +92,7 @@ class ScoringSystem {
     required bool isOffRoad,
     required TileType Function(double wx, double wy) getTileAtWorld,
     required Map<String, Rect> scenarioZones,
+    List<RoadMarkingZone> roadZones = const [],
     String? activeScenarioId,
   }) {
     // Tick down HUD alert & cooldown timers
@@ -97,12 +103,10 @@ class ScoringSystem {
     if (_speedViolationCooldown > 0) _speedViolationCooldown -= dt;
     if (_offRoadCooldown > 0) _offRoadCooldown -= dt;
     if (_pedestrianCooldown > 0) _pedestrianCooldown -= dt;
+    if (_roadMarkingCooldown > 0) _roadMarkingCooldown -= dt;
 
     // 1. Resolve road / zone / sign speed limit first
-    _resolveRoadSpeedLimit(
-      playerCar: playerCar,
-      scenarioZones: scenarioZones,
-    );
+    _resolveRoadSpeedLimit(playerCar: playerCar, scenarioZones: scenarioZones);
 
     // 2. Evaluate component-specific rules
     for (final prop in worldProps) {
@@ -152,7 +156,7 @@ class ScoringSystem {
       }
     }
 
-    // 3. Evaluate continuous speed, pedestrian & road discipline rules
+    // 3. Evaluate continuous speed, pedestrian, road-marking zone & discipline rules
     _evaluateActiveSpeedLimitRule(playerCar);
     _evaluatePedestrianRule(
       playerCar: playerCar,
@@ -160,6 +164,7 @@ class ScoringSystem {
       getTileAtWorld: getTileAtWorld,
     );
     _evaluateRoadDisciplineRule(playerCar: playerCar, isOffRoad: isOffRoad);
+    _evaluateRoadMarkingZones(playerCar: playerCar, roadZones: roadZones);
 
     // 4. Evaluate scenario-specific LTO rules
     _evaluateScenarioSpecificRules(
@@ -168,6 +173,7 @@ class ScoringSystem {
       playerCar: playerCar,
       npcs: npcs,
       getTileAtWorld: getTileAtWorld,
+      scenarioZones: scenarioZones,
     );
   }
 
@@ -227,7 +233,6 @@ class ScoringSystem {
         _signOverrideLimit ?? _getZoneSpeedLimit(_currentSpeedZoneId);
   }
 
-
   // =========================================================================
   // SEGMENT 1: TRAFFIC LIGHT RULE (Beating the Red Light)
   // =========================================================================
@@ -239,12 +244,14 @@ class ScoringSystem {
   }) {
     if (_resolvedProps.contains(prop)) return;
 
+    // Pass playerCar.angle so perpendicular cross-street red lights never trigger false violations!
     final bool facingPlayer = TrafficLightSystem.isPointingAtPlayer(
       lightX: prop.worldX,
       lightY: prop.worldY,
       facingAngle: prop.facingAngle,
       playerX: playerCar.x,
       playerY: playerCar.y,
+      playerAngle: playerCar.angle,
     );
 
     if (!facingPlayer) return;
@@ -254,8 +261,8 @@ class ScoringSystem {
       isHorizontalRoad: prop.isHorizontalRoad,
     );
 
-    // If the car crosses close past a RED light while moving
-    if (dist < 75 && signal == LightColor.red && playerCar.displayKmh > 5) {
+    // If the car crosses close past a RED light while moving forward
+    if (dist < 85 && signal == LightColor.red && playerCar.displayKmh > 5) {
       _resolvedProps.add(prop);
       _recordViolation(
         component: 'Traffic Light',
@@ -285,13 +292,13 @@ class ScoringSystem {
 
     if (!facingPlayer) return;
 
-    // Register a full stop anywhere inside the 160px approach zone
-    if (dist < 160 && playerCar.displayKmh <= 2) {
+    // Register a full stop anywhere inside the 170px approach zone
+    if (dist < 170 && playerCar.displayKmh <= 2) {
       _stoppedAtSign.add(prop);
     }
 
-    // If car drives right past the sign (< 55px) without ever coming to a stop
-    if (dist < 55 &&
+    // If car drives right past the sign (< 60px) without ever coming to a stop
+    if (dist < 60 &&
         !_stoppedAtSign.contains(prop) &&
         playerCar.displayKmh > 6) {
       _resolvedProps.add(prop);
@@ -319,19 +326,18 @@ class ScoringSystem {
       playerY: playerCar.y,
     );
 
-    if (facingPlayer && dist < 120) {
+    if (facingPlayer && dist < 130) {
       _signOverrideLimit = prop.speedLimit;
       _signOverrideOrigin = Offset(prop.worldX, prop.worldY);
       currentSpeedLimit = prop.speedLimit;
     }
   }
 
-
   void _evaluateActiveSpeedLimitRule(PlayerCar playerCar) {
     // Allow a +3 KM/H grace buffer above the posted limit
     if (playerCar.displayKmh > currentSpeedLimit + 3 &&
         _speedViolationCooldown <= 0) {
-      _speedViolationCooldown = 5.0; // 5-second cooldown to slow down
+      _speedViolationCooldown = 5.0;
       _recordViolation(
         component: 'Speed Limit',
         message: 'OVERSPEEDING > $currentSpeedLimit KM/H (-10)',
@@ -349,7 +355,6 @@ class ScoringSystem {
     required PlayerCar playerCar,
   }) {
     if (_resolvedProps.contains(prop) || dist > 110) return;
-
     final bool facingPlayer = OneWaySignComponent.isPointingAtPlayer(
       signX: prop.worldX,
       signY: prop.worldY,
@@ -357,17 +362,16 @@ class ScoringSystem {
       playerX: playerCar.x,
       playerY: playerCar.y,
     );
-
     if (!facingPlayer || playerCar.displayKmh < 5) return;
-
-    // Arrow vector relative to the sign's facing orientation
+    // Driver approaches opposite to sign's facingAngle (driverHeading ≈ facingAngle + pi).
+    // From the driver's perspective, a Left arrow is driverHeading - pi/2 (= facingAngle + pi/2),
+    // and a Right arrow is driverHeading + pi/2 (= facingAngle - pi/2).
+    final double driverHeading = prop.facingAngle + pi;
     final double allowedAngle =
-        prop.facingAngle + (prop.oneWayRight ? -pi / 2 : pi / 2);
+        driverHeading + (prop.oneWayRight ? pi / 2 : -pi / 2);
     final double alignment =
         cos(playerCar.angle) * cos(allowedAngle) +
         sin(playerCar.angle) * sin(allowedAngle);
-
-    // Negative dot product means the car is driving opposite to the one-way arrow
     if (alignment < -0.5) {
       _resolvedProps.add(prop);
       _recordViolation(
@@ -387,7 +391,6 @@ class ScoringSystem {
     required PlayerCar playerCar,
   }) {
     if (_resolvedProps.contains(prop)) return;
-
     final bool facingPlayer = NoUTurnSignComponent.isPointingAtPlayer(
       signX: prop.worldX,
       signY: prop.worldY,
@@ -395,20 +398,15 @@ class ScoringSystem {
       playerX: playerCar.x,
       playerY: playerCar.y,
     );
-
-    // Record initial heading when entering the No U-Turn zone
     if (facingPlayer && dist < 150 && !_uTurnEntryAngles.containsKey(prop)) {
       _uTurnEntryAngles[prop] = playerCar.angle;
       return;
     }
-
-    // Check if the car reversed direction (~145°+ turn) inside the zone
     if (_uTurnEntryAngles.containsKey(prop) && dist < 180) {
       final double entryAngle = _uTurnEntryAngles[prop]!;
       final double headingDot =
           cos(playerCar.angle) * cos(entryAngle) +
           sin(playerCar.angle) * sin(entryAngle);
-
       if (headingDot < -0.82 && playerCar.displayKmh > 4) {
         _resolvedProps.add(prop);
         _recordViolation(
@@ -461,26 +459,135 @@ class ScoringSystem {
   }
 
   // =========================================================================
-  // SEGMENT 7: SCENARIO-SPECIFIC LTO RULES (All 10 Scenarios)
+  // SEGMENT 7: ROAD MARKING ZONES (Yellow/White Solid & Broken + One-Way)
+  // =========================================================================
+  void _evaluateRoadMarkingZones({
+    required PlayerCar playerCar,
+    required List roadZones,
+  }) {
+    if (playerCar.displayKmh < 6) return;
+    final Offset pos = Offset(playerCar.x, playerCar.y);
+    RoadMarkingZone? activeZone;
+    for (final z in roadZones) {
+      if (z.bounds.contains(pos)) {
+        activeZone = z;
+        break;
+      }
+    }
+    if (activeZone == null) {
+      _lastRoadZone = null;
+      _wasOnPositiveSideOfSolidWhite = null;
+      return;
+    }
+    // 1. One-Way White Zone Counterflow Check
+    if (!activeZone.isTwoWay && activeZone.oneWayAngle != null) {
+      final double dot =
+          cos(playerCar.angle) * cos(activeZone.oneWayAngle!) +
+          sin(playerCar.angle) * sin(activeZone.oneWayAngle!);
+      if (dot < -0.5 && _roadMarkingCooldown <= 0) {
+        _roadMarkingCooldown = 4.5;
+        _recordViolation(
+          component: 'One-Way Road',
+          message: 'WRONG WAY ON ONE-WAY STREET (-15)',
+          deduction: 15,
+        );
+        return;
+      }
+      // 2. Solid White Line (No Lane Changing Allowed)
+      if (!activeZone.allowLaneChange) {
+        final bool onPositiveSide = activeZone.isHorizontal
+            ? playerCar.y >= activeZone.bounds.center.dy
+            : playerCar.x >= activeZone.bounds.center.dx;
+        if (_lastRoadZone == activeZone &&
+            _wasOnPositiveSideOfSolidWhite != null &&
+            _wasOnPositiveSideOfSolidWhite != onPositiveSide &&
+            _roadMarkingCooldown <= 0) {
+          _roadMarkingCooldown = 4.0;
+          _recordViolation(
+            component: 'Solid White Line',
+            message: 'ILLEGAL LANE CHANGE ON SOLID WHITE (-10)',
+            deduction: 10,
+          );
+        }
+        _wasOnPositiveSideOfSolidWhite = onPositiveSide;
+      } else {
+        _wasOnPositiveSideOfSolidWhite = null;
+      }
+    } else if (activeZone.isTwoWay) {
+      _wasOnPositiveSideOfSolidWhite = null;
+
+      // --- REPLACE FROM HERE ---
+      final double roadSpan = activeZone.isHorizontal
+          ? activeZone.bounds.height  
+          : activeZone.bounds.width;
+      final double centerBuffer = max(28.0, roadSpan * 0.14);
+      // It replaces the old const double centerBuffer = 22.0; block so wide avenues get a proportional center grace margin and turns don't trigger false counterflow penalties.
+      
+      bool inOncomingHalf = false;
+
+      if (activeZone.isHorizontal) {
+        final bool headingEast = cos(playerCar.angle) > 0.65;
+        final bool headingWest = cos(playerCar.angle) < -0.65;
+        if (headingEast &&
+            playerCar.y < activeZone.bounds.center.dy - centerBuffer) {
+          inOncomingHalf = true;
+        } else if (headingWest &&
+            playerCar.y > activeZone.bounds.center.dy + centerBuffer) {
+          inOncomingHalf = true;
+        }
+      } else {
+        final bool headingSouth = sin(playerCar.angle) > 0.65;
+        final bool headingNorth = sin(playerCar.angle) < -0.65;
+        if (headingSouth &&
+            playerCar.x > activeZone.bounds.center.dx + centerBuffer) {
+          inOncomingHalf = true;
+        } else if (headingNorth &&
+            playerCar.x < activeZone.bounds.center.dx - centerBuffer) {
+          inOncomingHalf = true;
+        }
+      }
+      // --- TO HERE ---
+      if (inOncomingHalf && _roadMarkingCooldown <= 0) {
+        _roadMarkingCooldown = 4.5;
+        if (!activeZone.allowOvertake) {
+          // Solid Yellow or Double Solid Yellow Line
+          _recordViolation(
+            component: 'Solid Yellow Line',
+            message: 'CROSSED SOLID YELLOW LINE (-15)',
+            deduction: 15,
+          );
+        } else {
+          // Broken Yellow Line (counterflowing into oncoming lane)
+          _recordViolation(
+            component: 'Road Discipline',
+            message: 'COUNTERFLOWING IN ONCOMING LANE (-10)',
+            deduction: 10,
+          );
+        }
+      }
+    }
+    _lastRoadZone = activeZone;
+  }
+
+  // =========================================================================
+  // SEGMENT 8: SCENARIO-SPECIFIC LTO RULES
   // =========================================================================
   void _evaluateScenarioSpecificRules({
     required double dt,
     required String? activeScenarioId,
     required PlayerCar playerCar,
-    required List<PedestrianNpc> npcs,
+    required List npcs,
     required TileType Function(double wx, double wy) getTileAtWorld,
+    required Map<String, Rect> scenarioZones,
   }) {
     if (_scenarioRuleCooldown > 0) {
       _scenarioRuleCooldown -= dt;
       return;
     }
     if (activeScenarioId == null) return;
-
     final TileType currentTile = getTileAtWorld(playerCar.x, playerCar.y);
-
     switch (activeScenarioId) {
       case 'zone_intersection':
-        // Do Not Block the Yellow Box (Intersection)
         if (currentTile == TileType.intersection && playerCar.displayKmh <= 2) {
           _yellowBoxStopTimer += dt;
           if (_yellowBoxStopTimer >= 1.2) {
@@ -496,9 +603,7 @@ class ScoringSystem {
           _yellowBoxStopTimer = 0.0;
         }
         break;
-
       case 'zone_expressway':
-        // Expressway Minimum Speed (40 KM/H min once merged)
         if (playerCar.displayKmh >= 45) _reachedExpresswaySpeed = true;
         if (_reachedExpresswaySpeed && playerCar.displayKmh < 38) {
           _scenarioRuleCooldown = 5.0;
@@ -509,24 +614,7 @@ class ScoringSystem {
           );
         }
         break;
-
-      case 'zone_overtaking':
-      case 'zone_railroad':
-        // Crossing solid yellow center line where overtaking is prohibited
-        if ((currentTile == TileType.centerLineH ||
-                currentTile == TileType.centerLineV) &&
-            playerCar.displayKmh > 10) {
-          _scenarioRuleCooldown = 4.0;
-          _recordViolation(
-            component: 'Pavement Lines',
-            message: 'CROSSED SOLID NO-PASSING LINE (-15)',
-            deduction: 15,
-          );
-        }
-        break;
-
       case 'zone_school_pedestrian':
-        // Must yield at crosswalks when pedestrians are nearby
         final bool onCrosswalk =
             currentTile == TileType.crosswalkH ||
             currentTile == TileType.crosswalkV;
@@ -544,21 +632,25 @@ class ScoringSystem {
           }
         }
         break;
-
       case 'zone_rotunda':
-        // Must slow down below 25 KM/H when entering a Rotunda
-        if (currentTile == TileType.intersection && playerCar.displayKmh > 25) {
-          _scenarioRuleCooldown = 4.0;
-          _recordViolation(
-            component: 'Rotunda',
-            message: 'ENTERED ROTUNDA TOO FAST (-10)',
-            deduction: 10,
-          );
+        // Matches the 30 KM/H zone speed limit AND checks counter-clockwise circulation!
+        final Rect? rotunda = scenarioZones['zone_rotunda'];
+        if (rotunda != null && playerCar.displayKmh > 6) {
+          final double dx = playerCar.x - rotunda.center.dx;
+          final double dy = playerCar.y - rotunda.center.dy;
+          final double ccwDot =
+              cos(playerCar.angle) * dy + sin(playerCar.angle) * (-dx);
+          if (ccwDot < -0.55) {
+            _scenarioRuleCooldown = 4.5;
+            _recordViolation(
+              component: 'Rotunda',
+              message: 'WRONG WAY IN ROTUNDA (GO CCW) (-15)',
+              deduction: 15,
+            );
+          }
         }
         break;
-
       case 'zone_parking':
-        // No stopping/parking directly inside an intersection or crosswalk
         if ((currentTile == TileType.intersection ||
                 currentTile == TileType.crosswalkH ||
                 currentTile == TileType.crosswalkV) &&
@@ -571,9 +663,7 @@ class ScoringSystem {
           );
         }
         break;
-
       case 'zone_multilane':
-        // Weaving across lane dividers at high speed without slowing
         if ((currentTile == TileType.laneLineH ||
                 currentTile == TileType.laneLineV) &&
             playerCar.displayKmh > 55) {
@@ -585,22 +675,6 @@ class ScoringSystem {
           );
         }
         break;
-
-      case 'zone_narrow_bridge':
-      case 'zone_roadworks':
-        // Must stay strictly centered in lane (avoiding center line & curbs)
-        if ((currentTile == TileType.centerLineH ||
-                currentTile == TileType.centerLineV) &&
-            playerCar.displayKmh > 15) {
-          _scenarioRuleCooldown = 4.0;
-          _recordViolation(
-            component: 'Narrow / Work Zone',
-            message: 'FAILED TO KEEP RIGHT IN NARROW ZONE (-10)',
-            deduction: 10,
-          );
-        }
-        break;
-
       default:
         break;
     }
@@ -628,7 +702,6 @@ class ScoringSystem {
 
   /// Draws the Score & Active Speed Limit badge + Violation Alert Banner
   void renderHUD(Canvas canvas, double screenWidth) {
-    // Top-left Score & Speed Limit Pill (sits right next to your speedometer)
     final scoreBg = RRect.fromRectAndRadius(
       const Rect.fromLTWH(230, 24, 185, 100),
       const Radius.circular(12),
@@ -652,7 +725,6 @@ class ScoringSystem {
       ),
       textDirection: TextDirection.ltr,
     )..layout();
-
     scorePainter.paint(canvas, const Offset(244, 34));
     final limitPainter = TextPainter(
       text: TextSpan(
@@ -666,9 +738,8 @@ class ScoringSystem {
       textDirection: TextDirection.ltr,
     )..layout();
     limitPainter.paint(canvas, const Offset(244, 66));
-    // Top-center Red Violation Alert Banner when an infraction occurs
     if (activeWarningText != null) {
-      const double bannerW = 340;
+      const double bannerW = 360;
       const double bannerH = 44;
       final double bannerX = (screenWidth - bannerW) / 2;
       final bannerRect = RRect.fromRectAndRadius(

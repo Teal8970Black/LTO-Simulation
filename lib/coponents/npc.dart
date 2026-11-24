@@ -180,31 +180,30 @@ class NpcManager {
       final double lookAheadY = npc.worldY + sin(npc.angle) * 26.0;
       final TileType currentTile = getTileAtWorld(npc.worldX, npc.worldY);
       final TileType nextTile = getTileAtWorld(lookAheadX, lookAheadY);
-      final bool nextIsWalkable = nextTile == TileType.sidewalk ||
-          nextTile == TileType.crosswalkH ||
-          nextTile == TileType.crosswalkV;
+      final bool nextIsCrosswalk =
+          nextTile == TileType.crosswalkH || nextTile == TileType.crosswalkV;
+      final bool currentIsCrosswalk =
+          currentTile == TileType.crosswalkH ||
+          currentTile == TileType.crosswalkV;
+      final bool nextIsWalkable =
+          nextTile == TileType.sidewalk || nextIsCrosswalk;
 
-      bool waitAtCrosswalk = false;
-      if (currentTile == TileType.sidewalk) {
-        if (nextTile == TileType.crosswalkH &&
-            TrafficLightSystem.getActiveSignal(
-                  signalTimer,
-                  isHorizontalRoad: true,
-                ) !=
-                LightColor.red) {
-          waitAtCrosswalk = true;
-        } else if (nextTile == TileType.crosswalkV &&
-            TrafficLightSystem.getActiveSignal(
-                  signalTimer,
-                  isHorizontalRoad: false,
-                ) !=
-                LightColor.red) {
-          waitAtCrosswalk = true;
-        }
+      // Walking North/South crosses a Horizontal road; walking East/West crosses a Vertical road
+      final bool crossingHorizontalRoad =
+          sin(npc.angle).abs() > cos(npc.angle).abs();
+      final LightColor roadSignal = TrafficLightSystem.getActiveSignal(
+        signalTimer,
+        isHorizontalRoad: crossingHorizontalRoad,
+      );
+
+      // Wait on the sidewalk until the road they are about to cross has a RED light
+      if (currentTile == TileType.sidewalk &&
+          nextIsCrosswalk &&
+          roadSignal != LightColor.red) {
+        continue;
       }
-      if (waitAtCrosswalk) continue;
 
-      if (!nextIsWalkable || rand.nextDouble() < 0.004) {
+      if (!nextIsWalkable || (!currentIsCrosswalk && rand.nextDouble() < 0.004)) {
         final candidates = [
           npc.angle + pi / 2,
           npc.angle - pi / 2,
@@ -227,12 +226,16 @@ class NpcManager {
           npc.angle += pi;
         }
       } else {
-        npc.worldX += cos(npc.angle) * npc.walkSpeed * dt;
-        npc.worldY += sin(npc.angle) * npc.walkSpeed * dt;
-        npc.animTimer += dt * 6.0;
+        // Hurry slightly if already inside a crosswalk when the light turns green/yellow
+        final double speedMult =
+            (currentIsCrosswalk && roadSignal != LightColor.red) ? 1.45 : 1.0;
+        npc.worldX += cos(npc.angle) * npc.walkSpeed * speedMult * dt;
+        npc.worldY += sin(npc.angle) * npc.walkSpeed * speedMult * dt;
+        npc.animTimer += dt * 6.0 * speedMult;
       }
     }
   }
+
 
   /// Draws a single 2.5D projected pedestrian NPC
   void drawSingleNpc(

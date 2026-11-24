@@ -109,6 +109,24 @@ class WorldProp {
   });
 }
 
+class RoadMarkingZone {
+  final Rect bounds;
+  final bool isHorizontal;
+  final bool isTwoWay;
+  final bool allowLaneChange;
+  final bool allowOvertake;
+  final double? oneWayAngle; // Non-null only for one-way white_* zones
+
+  const RoadMarkingZone({
+    required this.bounds,
+    required this.isHorizontal,
+    required this.isTwoWay,
+    required this.allowLaneChange,
+    required this.allowOvertake,
+    this.oneWayAngle,
+  });
+}
+
 //Responsible for the actual game. Also uses KeyboardHandler to recieve keyboard input (With the Help of AI)
 //It extends PositionComponent meaning it is a flame component that has a position, size and other component-related functionality
 class LTODrivingSim extends PositionComponent with KeyboardHandler {
@@ -138,6 +156,7 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
   final ScoringSystem scoringSystem = ScoringSystem();
   final ScenarioManager scenarioManager = ScenarioManager();
   final Map<String, Rect> scenarioZones = {};
+  final List<RoadMarkingZone> roadZones = [];
 
   double _signalTimer = 0.0; //tracks the elapse time for the traffic light
 
@@ -181,6 +200,7 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
       playerX: playerCar.x,
       playerY: playerCar.y,
       count: 50,
+      roadZones: roadZones,
     );
     scenarioManager.startNewExam(scoringSystem, scenarioZones);
   }
@@ -294,6 +314,7 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
       playerX: playerCar.x,
       playerY: playerCar.y,
       count: 50,
+      roadZones: roadZones,
     );
   }
 
@@ -418,10 +439,8 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
             ),
           );
         } else if (rawType.startsWith('traffic_light')) {
-          final bool isHorizontal =
-              !rawType.contains('_v') &&
-              !rawType.contains('_n') &&
-              !rawType.contains('_s');
+          final double angle = _parseTiledFacingAngle(obj, rawType);
+          final bool isHorizontal = cos(angle).abs() > sin(angle).abs();
           worldProps.add(
             WorldProp(
               worldX: centerX,
@@ -430,7 +449,7 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
               worldWidth: 24,
               worldHeight: 155,
               isHorizontalRoad: isHorizontal,
-              facingAngle: _parseTiledFacingAngle(obj, rawType),
+              facingAngle: angle,
             ),
           );
         } else if (rawType.startsWith('stop_sign')) {
@@ -542,7 +561,37 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
           } else {
             scenarioZones[normalizedZone] = Rect.fromLTWH(ox, oy, ow, oh);
           }
+        } else if (rawType.startsWith('yellow_') ||
+            rawType.startsWith('two_way_') ||
+            rawType.startsWith('white_')) {
+          final Rect zoneRect = Rect.fromLTWH(ox, oy, ow, oh);
+          final bool isHorizontal =
+              rawType.contains('_h') || (!rawType.contains('_v') && ow >= oh);
+          final bool isTwoWay =
+              rawType.startsWith('yellow_') || rawType.startsWith('two_way_');
+          final bool isBroken = rawType.contains('broken');
+          final bool isDoubleSolid = rawType.contains('double');
+
+          double? oneWayAngle;
+          if (!isTwoWay) {
+            if (rawType.endsWith('_e')) oneWayAngle = 0.0;
+            if (rawType.endsWith('_w')) oneWayAngle = pi;
+            if (rawType.endsWith('_s')) oneWayAngle = pi / 2;
+            if (rawType.endsWith('_n')) oneWayAngle = -pi / 2;
+          }
+
+          roadZones.add(
+            RoadMarkingZone(
+              bounds: zoneRect,
+              isHorizontal: isHorizontal,
+              isTwoWay: isTwoWay,
+              allowLaneChange: isBroken,
+              allowOvertake: isTwoWay && isBroken && !isDoubleSolid,
+              oneWayAngle: oneWayAngle,
+            ),
+          );
         }
+
       }
     }
     return foundBuildings;
@@ -740,6 +789,7 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
       activeScenarioId: scenarioManager.isInActiveZone
           ? scenarioManager.currentQuest?.scenario.id
           : null,
+      roadZones: roadZones,
     );
     _trafficManager.update(
       safeDt,
@@ -753,7 +803,10 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
       signalTimer: _signalTimer,
       playerX: playerCar.x,
       playerY: playerCar.y,
+      pedestrians: _npcManager.npcs,
+      roadZones: roadZones,
     );
+
     if (scenarioManager.isExamFinished) {
       findGame()?.overlays.add('ExamResultOverlay');
     }

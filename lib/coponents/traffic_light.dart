@@ -42,14 +42,27 @@ class TrafficLightSystem {
     required double facingAngle,
     required double playerX,
     required double playerY,
+    double? playerAngle,
   }) {
-    final double toPlayerX = playerX - lightX;
-    final double toPlayerY = playerY - lightY;
+    final double dx = playerX - lightX;
+    final double dy = playerY - lightY;
+    final double dist = sqrt(dx * dx + dy * dy);
+    if (dist < 0.001) return false;
+
+    final double dirX = dx / dist;
+    final double dirY = dy / dist;
     final double faceX = cos(facingAngle);
     final double faceY = sin(facingAngle);
 
-    // Positive dot product means the player is in front of the signal lenses
-    return (toPlayerX * faceX + toPlayerY * faceY) > 0;
+    if ((dirX * faceX + dirY * faceY) < 0.707) return false;
+
+    if (playerAngle != null) {
+      final double lookX = cos(playerAngle);
+      final double lookY = sin(playerAngle);
+      if ((lookX * faceX + lookY * faceY) > -0.707) return false;
+    }
+
+    return true;
   }
 
   /// Draws a 2.5D projected traffic light pole and glowing lamps (only when facing player)

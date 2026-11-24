@@ -506,6 +506,7 @@ class GameRenderer {
             facingAngle: prop.facingAngle,
             playerX: playerCar.x,
             playerY: playerCar.y,
+            playerAngle: playerCar.angle,
           );
           TrafficLightSystem.drawTrafficLightPole(
             canvas,
