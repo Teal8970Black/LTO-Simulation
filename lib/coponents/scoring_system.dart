@@ -115,7 +115,11 @@ class ScoringSystem {
         playerCar.y - prop.worldY,
       );
 
-      if (dist > 260) {
+      // Traffic lights sit on the far side of wide intersections (~650px away)
+      final double maxEvalDist =
+          prop.kind == PropKind.trafficLight ? 750.0 : 260.0;
+
+      if (dist > maxEvalDist) {
         _resolvedProps.remove(prop);
         _stoppedAtSign.remove(prop);
         _uTurnEntryAngles.remove(prop);
@@ -234,7 +238,7 @@ class ScoringSystem {
   }
 
   // =========================================================================
-  // SEGMENT 1: TRAFFIC LIGHT RULE (Beating the Red Light)
+  // SEGMENT 1: TRAFFIC LIGHT RULE (Beating the Red Light at Intersection Entry)
   // =========================================================================
   void _evaluateTrafficLightRule({
     required WorldProp prop,
@@ -244,25 +248,35 @@ class ScoringSystem {
   }) {
     if (_resolvedProps.contains(prop)) return;
 
-    // Pass playerCar.angle so perpendicular cross-street red lights never trigger false violations!
-    final bool facingPlayer = TrafficLightSystem.isPointingAtPlayer(
-      lightX: prop.worldX,
-      lightY: prop.worldY,
-      facingAngle: prop.facingAngle,
-      playerX: playerCar.x,
-      playerY: playerCar.y,
-      playerAngle: playerCar.angle,
-    );
+    final double faceX = cos(prop.facingAngle);
+    final double faceY = sin(prop.facingAngle);
 
-    if (!facingPlayer) return;
+    // 1. Car must be approaching the face of the traffic light
+    final double headingDot =
+        cos(playerCar.angle) * faceX + sin(playerCar.angle) * faceY;
+    if (headingDot > -0.70) return;
+
+    // 2. Vector from the far-side pole to the player's car
+    final double dx = playerCar.x - prop.worldX;
+    final double dy = playerCar.y - prop.worldY;
+
+    // Distance in front of the far-side pole along the road
+    final double forwardDistFromPole = dx * faceX + dy * faceY;
+
+    // Lateral offset across the road lanes
+    final double lateralDist = (dx * -faceY + dy * faceX).abs();
+    if (lateralDist > 420) return;
 
     final LightColor signal = TrafficLightSystem.getActiveSignal(
       signalTimer,
       isHorizontalRoad: prop.isHorizontalRoad,
     );
 
-    // If the car crosses close past a RED light while moving forward
-    if (dist < 85 && signal == LightColor.red && playerCar.displayKmh > 5) {
+    // 480..660px in front of the far-side pole = exact intersection entry / stop line
+    if (signal == LightColor.red &&
+        forwardDistFromPole >= 480 &&
+        forwardDistFromPole <= 660 &&
+        playerCar.displayKmh > 5) {
       _resolvedProps.add(prop);
       _recordViolation(
         component: 'Traffic Light',
@@ -271,6 +285,7 @@ class ScoringSystem {
       );
     }
   }
+
 
   // =========================================================================
   // SEGMENT 2: STOP SIGN RULE (Failure to Make a Full Stop)
@@ -522,7 +537,7 @@ class ScoringSystem {
           : activeZone.bounds.width;
       final double centerBuffer = max(28.0, roadSpan * 0.14);
       // It replaces the old const double centerBuffer = 22.0; block so wide avenues get a proportional center grace margin and turns don't trigger false counterflow penalties.
-      
+
       bool inOncomingHalf = false;
 
       if (activeZone.isHorizontal) {
