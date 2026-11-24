@@ -4,7 +4,6 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
 import '../game/driving_game.dart';
-import 'npc.dart';
 import 'traffic_light.dart';
 
 enum VehicleBodyType { sedan, jeepney }
@@ -20,6 +19,8 @@ class NpcVehicle {
   final VehicleBodyType bodyType;
   double turnCooldown = 0.0;
   bool hasTurnedInIntersection = false;
+  double npcWaitTimer = 0.0;
+  double deadlockBypassTimer = 0.0;
 
   NpcVehicle({
     required this.worldX,
@@ -349,13 +350,42 @@ class NpcTrafficManager {
         t == TileType.crosswalkV;
   }
 
-  /// Finds the RoadMarkingZone containing (wx, wy), if any
-  RoadMarkingZone? _getRoadZoneAt(double wx, double wy, List roadZones) {
+  /// Finds the RoadMarkingZone containing (wx, wy).
+  /// When [strictOrientationHeading] is provided, ONLY returns a zone whose orientation matches that heading!
+  RoadMarkingZone? _getRoadZoneAt(
+    double wx,
+    double wy,
+    List roadZones, {
+    double? strictOrientationHeading,
+  }) {
     final Offset pt = Offset(wx, wy);
     for (final z in roadZones) {
-      if (z.bounds.contains(pt)) return z;
+      if (z.bounds.contains(pt)) {
+        if (strictOrientationHeading != null) {
+          final bool headingHoriz =
+              cos(strictOrientationHeading).abs() >
+              sin(strictOrientationHeading).abs();
+          if (z.isHorizontal != headingHoriz) continue;
+        }
+        return z;
+      }
     }
     return null;
+  }
+
+  /// True only when (wx, wy) is actually inside the circular rotunda ring
+  bool _isInsideRotundaRing(double wx, double wy, Rect? rotundaRect) {
+    if (rotundaRect == null || !rotundaRect.contains(Offset(wx, wy))) {
+      return false;
+    }
+    final double circleRadius =
+        min(rotundaRect.width, rotundaRect.height) * 0.46;
+    final Offset circleCenter = Offset(
+      rotundaRect.left + circleRadius,
+      rotundaRect.top + circleRadius,
+    );
+    final double dist = hypot(wx - circleCenter.dx, wy - circleCenter.dy);
+    return dist <= circleRadius;
   }
 
   /// Checks if (wx, wy) is on the valid side/direction of its RoadMarkingZone (or 6-lane tile fallback)
@@ -364,15 +394,18 @@ class NpcTrafficManager {
     double wy,
     double heading, {
     required List roadZones,
-    required List<List> worldGrid,
+    required List worldGrid,
     required int mapRows,
     required int mapCols,
     required double tileSize,
   }) {
-    final RoadMarkingZone? zone = _getRoadZoneAt(wx, wy, roadZones);
+    final RoadMarkingZone? zone = _getRoadZoneAt(
+      wx,
+      wy,
+      roadZones,
+      strictOrientationHeading: heading,
+    );
     if (zone != null) {
-      final bool headingIsHoriz = cos(heading).abs() > sin(heading).abs();
-      if (headingIsHoriz != zone.isHorizontal) return false;
       if (!zone.isTwoWay && zone.oneWayAngle != null) {
         final double dot =
             cos(heading) * cos(zone.oneWayAngle!) +
@@ -407,12 +440,17 @@ class NpcTrafficManager {
     double wy,
     double heading, {
     required List roadZones,
-    required List<List> worldGrid,
+    required List worldGrid,
     required int mapRows,
     required int mapCols,
     required double tileSize,
   }) {
-    final RoadMarkingZone? zone = _getRoadZoneAt(wx, wy, roadZones);
+    final RoadMarkingZone? zone = _getRoadZoneAt(
+      wx,
+      wy,
+      roadZones,
+      strictOrientationHeading: heading,
+    );
     if (zone != null) {
       if (zone.isTwoWay) {
         if (zone.isHorizontal) {
@@ -460,7 +498,7 @@ class NpcTrafficManager {
     int col,
     int row,
     double heading, {
-    required List<List> worldGrid,
+    required List worldGrid,
     required int mapRows,
     required int mapCols,
   }) {
@@ -500,7 +538,7 @@ class NpcTrafficManager {
     double wx,
     double wy,
     double heading, {
-    required List<List> worldGrid,
+    required List worldGrid,
     required int mapRows,
     required int mapCols,
     required double tileSize,
@@ -533,11 +571,13 @@ class NpcTrafficManager {
 
   /// Smooth circular Counter-Clockwise steering centered in the middle of the rotunda road
   double _getRotundaSmoothCcwAngle(double wx, double wy, Rect rotunda) {
-    final double dx = wx - rotunda.center.dx;
-    final double dy = wy - rotunda.center.dy;
+    final double circleRadius = min(rotunda.width, rotunda.height) * 0.46;
+    final double cx = rotunda.left + circleRadius;
+    final double cy = rotunda.top + circleRadius;
+    final double dx = wx - cx;
+    final double dy = wy - cy;
     final double r = max(1.0, sqrt(dx * dx + dy * dy));
-    // 0.28 places cars dead-center between the inner grass island and outer curb
-    final double idealRadius = min(rotunda.width, rotunda.height) * 0.28;
+    final double idealRadius = circleRadius * 0.68;
     final double radialError = r - idealRadius;
     final double tx = dy / r;
     final double ty = -dx / r;
@@ -555,7 +595,7 @@ class NpcTrafficManager {
     int col,
     int row,
     double heading, {
-    required List<List> worldGrid,
+    required List worldGrid,
     required int mapRows,
     required int mapCols,
   }) {
@@ -573,9 +613,41 @@ class NpcTrafficManager {
     return roadOnRight && roadOnLeft;
   }
 
+  /// Finds the nearest drivable road tile center when a vehicle ends up on a curb/grass edge
+  Offset? _findNearestDrivableTileCenter(
+    double wx,
+    double wy, {
+    required List worldGrid,
+    required int mapRows,
+    required int mapCols,
+    required double tileSize,
+  }) {
+    final int baseCol = (wx / tileSize).floor().clamp(1, mapCols - 2);
+    final int baseRow = (wy / tileSize).floor().clamp(1, mapRows - 2);
+    Offset? best;
+    double bestDist = double.infinity;
+    for (int dr = -2; dr <= 2; dr++) {
+      for (int dc = -2; dc <= 2; dc++) {
+        final int r = baseRow + dr;
+        final int c = baseCol + dc;
+        if (r < 1 || r >= mapRows - 1 || c < 1 || c >= mapCols - 1) continue;
+        if (_isDrivableRoad(worldGrid[r][c])) {
+          final double cx = c * tileSize + tileSize * 0.5;
+          final double cy = r * tileSize + tileSize * 0.5;
+          final double d = hypot(cx - wx, cy - wy);
+          if (d < bestDist) {
+            bestDist = d;
+            best = Offset(cx, cy);
+          }
+        }
+      }
+    }
+    return best;
+  }
+
   /// Scans all roads directly connected to the 4 outer borders of the map for valid inward entry points
   void _buildBorderEntrances({
-    required List<List> worldGrid,
+    required List worldGrid,
     required int mapRows,
     required int mapCols,
     required double tileSize,
@@ -667,6 +739,8 @@ class NpcTrafficManager {
       v.speed = 130.0;
       v.turnCooldown = 1.5;
       v.hasTurnedInIntersection = false;
+      v.npcWaitTimer = 0.0;
+      v.deadlockBypassTimer = 0.0;
       return true;
     }
     return false;
@@ -674,7 +748,7 @@ class NpcTrafficManager {
 
   /// Spawns AI vehicles strictly inside valid right-hand or one-way lanes
   void spawnTraffic({
-    required List<List> worldGrid,
+    required List worldGrid,
     required int mapRows,
     required int mapCols,
     required double tileSize,
@@ -749,7 +823,7 @@ class NpcTrafficManager {
 
   void update(
     double dt, {
-    required List<List> worldGrid,
+    required List worldGrid,
     required int mapRows,
     required int mapCols,
     required double tileSize,
@@ -774,6 +848,7 @@ class NpcTrafficManager {
     final Rect? rotundaZone = scenarioZones['zone_rotunda'];
     for (final v in vehicles) {
       if (v.turnCooldown > 0) v.turnCooldown -= dt;
+      if (v.deadlockBypassTimer > 0) v.deadlockBypassTimer -= dt;
       // Check if the vehicle has reached the outer map boundary -> teleport to another border road entrance!
       final int curCol = (v.worldX / tileSize).floor();
       final int curRow = (v.worldY / tileSize).floor();
@@ -789,20 +864,22 @@ class NpcTrafficManager {
       }
       double targetMaxSpeed = 165.0;
       final Offset pos = Offset(v.worldX, v.worldY);
-      bool inRotunda = false;
+      final bool inRotunda = _isInsideRotundaRing(
+        v.worldX,
+        v.worldY,
+        rotundaZone,
+      );
       for (final entry in scenarioZones.entries) {
         if (entry.value.contains(pos)) {
           if (entry.key == 'zone_expressway') targetMaxSpeed = 300.0;
           if (entry.key == 'zone_multilane') targetMaxSpeed = 240.0;
-          if (entry.key == 'zone_rotunda') {
-            targetMaxSpeed = 115.0;
-            inRotunda = true;
-          }
+          if (entry.key == 'zone_rotunda' && inRotunda) targetMaxSpeed = 115.0;
           if (entry.key == 'zone_school_pedestrian') targetMaxSpeed = 75.0;
           break;
         }
       }
       bool mustStop = false;
+      bool blockedByNpc = false;
       // 1. Stop for Red/Yellow Traffic Lights directly facing this vehicle
       for (final prop in worldProps) {
         if (prop.kind != PropKind.trafficLight) continue;
@@ -861,8 +938,8 @@ class NpcTrafficManager {
           if (dot > 0.92) mustStop = true;
         }
       }
-      // 4. Brake ONLY for another NpcVehicle directly ahead in the SAME lane
-      if (!mustStop) {
+      // 4. Brake ONLY for another NpcVehicle directly ahead in the SAME lane (unless breaking deadlock)
+      if (!mustStop && v.deadlockBypassTimer <= 0) {
         for (final other in vehicles) {
           if (identical(other, v)) continue;
           final double dx = other.worldX - v.worldX;
@@ -876,10 +953,22 @@ class NpcTrafficManager {
                 sin(v.angle) * sin(other.angle);
             if (forwardDot > 0.93 && sameDirDot > 0.80) {
               mustStop = true;
+              blockedByNpc = true;
               break;
             }
           }
         }
+      }
+      // Break corner mutual-yield deadlocks if waiting on another NPC for > 1.8s
+      if (blockedByNpc && v.speed < 8.0) {
+        v.npcWaitTimer += dt;
+        if (v.npcWaitTimer >= 1.8) {
+          v.deadlockBypassTimer = 1.4;
+          v.npcWaitTimer = 0.0;
+          mustStop = false;
+        }
+      } else {
+        v.npcWaitTimer = 0.0;
       }
       // 5. Smooth acceleration or braking
       if (mustStop) {
@@ -910,6 +999,7 @@ class NpcTrafficManager {
         v.worldX,
         v.worldY,
         roadZones,
+        strictOrientationHeading: v.angle,
       );
       if (currentZone != null &&
           !currentZone.isTwoWay &&
@@ -983,27 +1073,30 @@ class NpcTrafficManager {
             ..shuffle(_rand);
           bool foundTurn = false;
           for (final cand in turnChoices) {
-            final double tx = v.worldX + cos(cand) * (tileSize * 1.5);
-            final double ty = v.worldY + sin(cand) * (tileSize * 1.5);
-            final int tc = (tx / tileSize).floor().clamp(1, mapCols - 2);
-            final int tr = (ty / tileSize).floor().clamp(1, mapRows - 2);
-            final RoadMarkingZone? targetZone = _getRoadZoneAt(
-              tx,
-              ty,
-              roadZones,
-            );
-            final bool zoneAllows =
-                targetZone == null ||
-                targetZone.isTwoWay ||
-                (targetZone.oneWayAngle != null &&
-                    (cos(cand) * cos(targetZone.oneWayAngle!) +
-                            sin(cand) * sin(targetZone.oneWayAngle!)) >
-                        0.7);
-            if (_isDrivableRoad(worldGrid[tr][tc]) && zoneAllows) {
-              v.angle = cand;
+            // Scan up to 7 tiles along cand so we always reach past wide corner junctions into the next zone!
+            for (final mult in [2.0, 3.5, 5.0, 6.5]) {
+              final double tx = v.worldX + cos(cand) * (tileSize * mult);
+              final double ty = v.worldY + sin(cand) * (tileSize * mult);
+              final int tc = (tx / tileSize).floor().clamp(1, mapCols - 2);
+              final int tr = (ty / tileSize).floor().clamp(1, mapRows - 2);
+              if (!_isDrivableRoad(worldGrid[tr][tc])) continue;
+              final RoadMarkingZone? targetZone = _getRoadZoneAt(
+                tx,
+                ty,
+                roadZones,
+                strictOrientationHeading: cand,
+              );
+              final bool zoneAllows =
+                  targetZone == null ||
+                  targetZone.isTwoWay ||
+                  (targetZone.oneWayAngle != null &&
+                      (cos(cand) * cos(targetZone.oneWayAngle!) +
+                              sin(cand) * sin(targetZone.oneWayAngle!)) >
+                          0.7);
+              if (!zoneAllows) continue;
               final Offset alignedTurn = _alignToRoadZone(
-                v.worldX,
-                v.worldY,
+                tx,
+                ty,
                 cand,
                 roadZones: roadZones,
                 worldGrid: worldGrid,
@@ -1011,20 +1104,44 @@ class NpcTrafficManager {
                 mapCols: mapCols,
                 tileSize: tileSize,
               );
-              if (_isDrivableRoad(
-                getTileAtWorld(alignedTurn.dx, alignedTurn.dy),
-              )) {
-                v.worldX = alignedTurn.dx;
-                v.worldY = alignedTurn.dy;
+              final bool newHoriz = cos(cand).abs() > sin(cand).abs();
+              final double turnX = newHoriz
+                  ? v.worldX + cos(cand) * (tileSize * 1.0)
+                  : alignedTurn.dx;
+              final double turnY = newHoriz
+                  ? alignedTurn.dy
+                  : v.worldY + sin(cand) * (tileSize * 1.0);
+              if (_isDrivableRoad(getTileAtWorld(turnX, turnY))) {
+                v.worldX = turnX;
+                v.worldY = turnY;
+                v.angle = cand;
+                v.hasTurnedInIntersection = true;
+                v.turnCooldown = 1.5;
+                foundTurn = true;
+                break;
               }
-              v.hasTurnedInIntersection = true;
-              v.turnCooldown = 1.5;
-              foundTurn = true;
-              break;
             }
+            if (foundTurn) break;
           }
           if (!foundTurn) {
-            v.angle += pi;
+            final double uTurnAngle = v.angle + pi;
+            final Offset oppositeLane = _alignToRoadZone(
+              v.worldX,
+              v.worldY,
+              uTurnAngle,
+              roadZones: roadZones,
+              worldGrid: worldGrid,
+              mapRows: mapRows,
+              mapCols: mapCols,
+              tileSize: tileSize,
+            );
+            if (_isDrivableRoad(
+              getTileAtWorld(oppositeLane.dx, oppositeLane.dy),
+            )) {
+              v.worldX = oppositeLane.dx;
+              v.worldY = oppositeLane.dy;
+            }
+            v.angle = uTurnAngle;
             v.hasTurnedInIntersection = true;
             v.turnCooldown = 1.5;
           }
@@ -1032,11 +1149,11 @@ class NpcTrafficManager {
             !v.hasTurnedInIntersection &&
             v.turnCooldown <= 0 &&
             _rand.nextDouble() < 0.06) {
-          final List<double> turnChoices = [v.angle + pi / 2, v.angle - pi / 2]
+          final List turnChoices = [v.angle + pi / 2, v.angle - pi / 2]
             ..shuffle(_rand);
           for (final cand in turnChoices) {
-            final double tx = v.worldX + cos(cand) * (tileSize * 2.2);
-            final double ty = v.worldY + sin(cand) * (tileSize * 2.2);
+            final double tx = v.worldX + cos(cand) * (tileSize * 3.0);
+            final double ty = v.worldY + sin(cand) * (tileSize * 3.0);
             final int tc = (tx / tileSize).floor().clamp(1, mapCols - 2);
             final int tr = (ty / tileSize).floor().clamp(1, mapRows - 2);
             if (_isDrivableRoad(worldGrid[tr][tc]) &&
@@ -1051,7 +1168,6 @@ class NpcTrafficManager {
                   tileSize: tileSize,
                 )) {
               v.angle = cand;
-              // Align laterally to the target road zone's right-hand half immediately
               final Offset alignedTurn = _alignToRoadZone(
                 tx,
                 ty,
@@ -1076,8 +1192,7 @@ class NpcTrafficManager {
           }
         }
       }
-
-      // 7. Move forward and ALWAYS enforce right-hand lane side when inside any RoadMarkingZone
+      // 7. Move forward and enforce right-hand lane side ONLY when inside an orientation-matched RoadMarkingZone
       final double nextX = (v.worldX + cos(v.angle) * v.speed * dt).clamp(
         tileSize * 0.5,
         (mapCols - 1.5) * tileSize,
@@ -1088,22 +1203,14 @@ class NpcTrafficManager {
       );
       double finalX = nextX;
       double finalY = nextY;
-
-      final RoadMarkingZone? nextZone = _getRoadZoneAt(nextX, nextY, roadZones);
-      final bool alreadyInValidLane = _isValidLaneForHeading(
+      final RoadMarkingZone? nextZone = _getRoadZoneAt(
         nextX,
         nextY,
-        v.angle,
-        roadZones: roadZones,
-        worldGrid: worldGrid,
-        mapRows: mapRows,
-        mapCols: mapCols,
-        tileSize: tileSize,
+        roadZones,
+        strictOrientationHeading: v.angle,
       );
-
-      // Force instant lateral alignment whenever inside a RoadMarkingZone on the wrong side (even near intersections!)
-      if (!inRotunda && !alreadyInValidLane && (nextZone != null || !atIntersection)) {
-        final Offset laneAligned = _alignToRoadZone(
+      if (!inRotunda && nextZone != null) {
+        final bool alreadyInValidLane = _isValidLaneForHeading(
           nextX,
           nextY,
           v.angle,
@@ -1113,8 +1220,20 @@ class NpcTrafficManager {
           mapCols: mapCols,
           tileSize: tileSize,
         );
-        finalX = laneAligned.dx;
-        finalY = laneAligned.dy;
+        if (!alreadyInValidLane) {
+          final Offset laneAligned = _alignToRoadZone(
+            nextX,
+            nextY,
+            v.angle,
+            roadZones: roadZones,
+            worldGrid: worldGrid,
+            mapRows: mapRows,
+            mapCols: mapCols,
+            tileSize: tileSize,
+          );
+          finalX = laneAligned.dx;
+          finalY = laneAligned.dy;
+        }
       }
       if (_isDrivableRoad(getTileAtWorld(finalX, finalY))) {
         v.worldX = finalX;
@@ -1122,25 +1241,20 @@ class NpcTrafficManager {
       } else if (_isDrivableRoad(getTileAtWorld(nextX, nextY))) {
         v.worldX = nextX;
         v.worldY = nextY;
-      } else if (inRotunda && rotundaZone != null) {
-        final double toCenterX = rotundaZone.center.dx - v.worldX;
-        final double toCenterY = rotundaZone.center.dy - v.worldY;
-        final double d = max(
-          1.0,
-          sqrt(toCenterX * toCenterX + toCenterY * toCenterY),
-        );
-        v.worldX += (toCenterX / d) * 20.0 * dt;
-        v.worldY += (toCenterY / d) * 20.0 * dt;
       } else {
-        final double leftAngle = v.angle - pi / 2;
-        final double nudgeX = v.worldX + cos(leftAngle) * (tileSize * 0.5);
-        final double nudgeY = v.worldY + sin(leftAngle) * (tileSize * 0.5);
-        if (_isDrivableRoad(getTileAtWorld(nudgeX, nudgeY))) {
-          v.worldX = nudgeX;
-          v.worldY = nudgeY;
-        } else {
-          v.angle -= pi / 2;
+        final Offset? safeRoad = _findNearestDrivableTileCenter(
+          v.worldX,
+          v.worldY,
+          worldGrid: worldGrid,
+          mapRows: mapRows,
+          mapCols: mapCols,
+          tileSize: tileSize,
+        );
+        if (safeRoad != null) {
+          v.worldX = safeRoad.dx;
+          v.worldY = safeRoad.dy;
         }
+        v.angle = _snapToCardinal(v.angle + pi / 2);
       }
     }
   }
@@ -1177,7 +1291,6 @@ class NpcTrafficManager {
       vehicle.bodyType.index,
       view.index,
     ].join('-');
-
     final ui.Image? sprite = _vehicleSprites[key];
     final double baseW = isSideView
         ? (vehicle.bodyType == VehicleBodyType.jeepney ? 150.0 : 122.0)
