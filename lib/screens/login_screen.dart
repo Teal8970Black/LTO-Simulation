@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'database_helper.dart';
 // import 'main_menu_screen.dart';
 import 'signup_screen.dart';
-import 'main_menu.dart';
+import 'package:appdev_final/main_menu.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});

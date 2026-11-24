@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'database_helper.dart';
 // import 'main_menu_screen.dart';
-import 'main_menu.dart';
+import '../main_menu.dart';
 
 class SignUpScreen extends StatefulWidget {
   const SignUpScreen({super.key});

@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'screens/game_screen.dart';
 import 'screens/tutorial.dart';
-import 'manual_screen.dart';
+import 'screens/manual_screen.dart';
 
 class MainMenu extends StatelessWidget {
   final String username;
