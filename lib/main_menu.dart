@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'screens/game_screen.dart';
 import 'screens/tutorial.dart';
 import 'screens/manual_screen.dart';
+import 'screens/progress_screen.dart';
 
 class MainMenu extends StatelessWidget {
   final String username;
@@ -131,7 +132,14 @@ class MainMenu extends StatelessWidget {
                       text: "PROGRESS",
                       icon: Icons.emoji_events,
                       color: Colors.amber,
-                      onPressed: () {},
+                      onPressed: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => ProgressScreen(username: username),
+                          ),
+                        );
+                      },
                     ),
 
                     const SizedBox(height: 15),

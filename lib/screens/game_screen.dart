@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../game/driving_game.dart';
 import '../coponents/scenarios.dart';
+import 'database_helper.dart';
 
 class GameScreen extends StatefulWidget {
   final String username;
@@ -15,11 +16,32 @@ class GameScreen extends StatefulWidget {
 
 class _GameScreenState extends State<GameScreen> {
   late final Pseudo3DTiledSimulator _game;
+  bool _hasSavedCurrentResult = false;
 
   @override
   void initState() {
     super.initState();
     _game = Pseudo3DTiledSimulator();
+  }
+
+  Future<void> _saveExamAttempt(Pseudo3DTiledSimulator game) async {
+    if (_hasSavedCurrentResult) return;
+    _hasSavedCurrentResult = true;
+
+    final ScenarioManager manager = game.drivingSim.scenarioManager;
+    final scoring = game.drivingSim.scoringSystem;
+
+    final int finalScore = manager.finalAverageScore.round();
+    final bool passed = manager.isExamPassed;
+    final List<String> violationMessages =
+        scoring.violations.map((v) => v.message).toList();
+
+    await DatabaseHelper.instance.saveExamResult(
+      username: widget.username,
+      score: finalScore,
+      passed: passed,
+      violations: violationMessages,
+    );
   }
 
   @override
@@ -29,6 +51,9 @@ class _GameScreenState extends State<GameScreen> {
         game: _game,
         overlayBuilderMap: {
           'ExamResultOverlay': (context, game) {
+            // Automatically save the completed exam attempt once
+            _saveExamAttempt(game);
+
             final ScenarioManager manager = game.drivingSim.scenarioManager;
             final bool passed = manager.isExamPassed;
             final String avgText = manager.finalAverageScore.toStringAsFixed(1);
@@ -137,7 +162,10 @@ class _GameScreenState extends State<GameScreen> {
                               foregroundColor: Colors.white,
                               padding: const EdgeInsets.symmetric(vertical: 14),
                             ),
-                            onPressed: () => game.resetExam(),
+                            onPressed: () {
+                              _hasSavedCurrentResult = false;
+                              game.resetExam();
+                            },
                             icon: const Icon(Icons.refresh_rounded),
                             label: const Text(
                               'REPEAT EXAM (NEW QUESTS)',
