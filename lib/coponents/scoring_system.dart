@@ -6,20 +6,26 @@ import '../game/driving_game.dart';
 import 'car.dart';
 import 'npc.dart';
 import 'traffic_light.dart';
-import 'stop_sign.dart';
 import 'speed_limit_sign.dart';
 import 'one_way.dart';
 import 'no_u_turn.dart';
 import 'school_zone.dart';
 import 'pedestrian_crossing.dart';
+import 'violations.dart';
 
 class ViolationRecord {
+  final String violationId;
+  final String scenarioId;
   final String component;
+  final String title;
   final String message;
   final int deduction;
 
   ViolationRecord({
+    required this.violationId,
+    required this.scenarioId,
     required this.component,
+    required this.title,
     required this.message,
     required this.deduction,
   });
@@ -31,12 +37,16 @@ class ScoringSystem {
   static const int defaultRoadLimit = 50;
   int currentSpeedLimit = defaultRoadLimit;
 
+  // Active task / scenario tracking for violation logs
+  String _currentTaskScenarioId = 'free_roam';
+
   // Zone & Road Sign speed limit state
   String? _currentSpeedZoneId;
   int? _signOverrideLimit;
   Offset? _signOverrideOrigin;
   double _signOverrideRange = 900.0;
 
+  /// Full chronological list of all violations committed during the exam
   final List<ViolationRecord> violations = [];
 
   // Active HUD banner when a violation happens
@@ -68,9 +78,31 @@ class ScoringSystem {
   double _scenarioRuleCooldown = 0.0;
   bool _reachedExpresswaySpeed = false;
 
+  /// Deduplicated violations grouped by task/scenario ID (ready for DB & Progress screen)
+  Map<String, List<ViolationRecord>> get uniqueViolationsByTask {
+    final Map<String, Map<String, ViolationRecord>> grouped = {};
+    for (final v in violations) {
+      grouped.putIfAbsent(v.scenarioId, () => {});
+      grouped[v.scenarioId]!.putIfAbsent(v.violationId, () => v);
+    }
+    return grouped.map(
+      (taskId, uniqueMap) => MapEntry(taskId, uniqueMap.values.toList()),
+    );
+  }
+
+  /// Deduplicated overall violations across the entire exam attempt
+  List<ViolationRecord> get uniqueOverallViolations {
+    final Map<String, ViolationRecord> unique = {};
+    for (final v in violations) {
+      unique.putIfAbsent(v.violationId, () => v);
+    }
+    return unique.values.toList();
+  }
+
   void reset() {
     score = 100;
     currentSpeedLimit = defaultRoadLimit;
+    _currentTaskScenarioId = 'free_roam';
     _currentSpeedZoneId = null;
     _signOverrideLimit = null;
     _signOverrideOrigin = null;
@@ -109,6 +141,9 @@ class ScoringSystem {
     List<RoadMarkingZone> roadZones = const [],
     String? activeScenarioId,
   }) {
+    _currentTaskScenarioId =
+        activeScenarioId ?? _currentSpeedZoneId ?? 'free_roam';
+
     // Tick down HUD alert & cooldown timers
     if (_warningBannerTimer > 0) {
       _warningBannerTimer -= dt;
@@ -134,7 +169,6 @@ class ScoringSystem {
         playerCar.y - prop.worldY,
       );
 
-      // Wider evaluation windows for far-side traffic lights and wide U-turns
       double maxEvalDist = 320.0;
       if (prop.kind == PropKind.trafficLight) {
         maxEvalDist = 750.0;
@@ -237,7 +271,7 @@ class ScoringSystem {
       case 'zone_school_pedestrian':
         return 20;
       default:
-        return defaultRoadLimit; // Fixed 50 KM/H city road limit
+        return defaultRoadLimit;
     }
   }
 
@@ -294,33 +328,24 @@ class ScoringSystem {
 
     final double faceX = cos(prop.facingAngle);
     final double faceY = sin(prop.facingAngle);
-
     final double headingDot =
         cos(playerCar.angle) * faceX + sin(playerCar.angle) * faceY;
     if (headingDot > -0.70) return;
-
     final double dx = playerCar.x - prop.worldX;
     final double dy = playerCar.y - prop.worldY;
-
     final double forwardDistFromPole = dx * faceX + dy * faceY;
     final double lateralDist = (dx * -faceY + dy * faceX).abs();
     if (lateralDist > 420) return;
-
     final LightColor signal = TrafficLightSystem.getActiveSignal(
       signalTimer,
       isHorizontalRoad: prop.isHorizontalRoad,
     );
-
     if (signal == LightColor.red &&
         forwardDistFromPole >= 480 &&
         forwardDistFromPole <= 660 &&
         playerCar.displayKmh > 5) {
       _resolvedProps.add(prop);
-      _recordViolation(
-        component: 'Traffic Light',
-        message: 'BEAT RED LIGHT (-15)',
-        deduction: 15,
-      );
+      _recordViolation(ViolationCatalog.beatRedLight);
     }
   }
 
@@ -336,18 +361,14 @@ class ScoringSystem {
     if (_resolvedProps.contains(prop)) return;
     final double faceX = cos(prop.facingAngle);
     final double faceY = sin(prop.facingAngle);
-    // Must be approaching the front face of the stop sign
     final double headingDot =
         cos(playerCar.angle) * faceX + sin(playerCar.angle) * faceY;
     if (headingDot > -0.60) return;
     final double dx = playerCar.x - prop.worldX;
     final double dy = playerCar.y - prop.worldY;
-    // Signed distance in front of the sign (+ = before sign, - = past sign)
     final double forwardDist = dx * faceX + dy * faceY;
     final double lateralDist = (dx * -faceY + dy * faceX).abs();
-    // Must be on the same road corridor
     if (lateralDist > 260) return;
-    // 1. Inside the 240px approach zone before the stop line: accumulate stop time & show HUD
     if (forwardDist >= -20 && forwardDist <= 240) {
       double held = _stopSignHoldTimers[prop] ?? 0.0;
       if (playerCar.displayKmh <= 2) {
@@ -357,20 +378,14 @@ class ScoringSystem {
           _stoppedAtSign.add(prop);
         }
       }
-      // Show live indicator while in front of the sign; disappears once car passes it
       _showStopSignHud = true;
       _activeStopHoldSeconds = held.clamp(0.0, 2.0);
       _activeStopCompleted = _stoppedAtSign.contains(prop);
     }
-    // 2. Once the car passes beyond the stop sign (forwardDist < -25) without holding 2s
     if (forwardDist < -25 && forwardDist >= -140) {
       if (!_stoppedAtSign.contains(prop) && playerCar.displayKmh > 4) {
         _resolvedProps.add(prop);
-        _recordViolation(
-          component: 'Stop Sign',
-          message: 'DID NOT YIELD TO STOP SIGN (-10)',
-          deduction: 10,
-        );
+        _recordViolation(ViolationCatalog.disregardedStopSign);
       }
     }
   }
@@ -423,9 +438,9 @@ class ScoringSystem {
         _speedViolationCooldown <= 0) {
       _speedViolationCooldown = 5.0;
       _recordViolation(
-        component: 'Speed Limit',
-        message: 'OVERSPEEDING > $currentSpeedLimit KM/H (-10)',
-        deduction: 10,
+        ViolationCatalog.overspeeding,
+        customBanner:
+            'OVERSPEEDING > $currentSpeedLimit KM/H (-${ViolationCatalog.overspeeding.deduction})',
       );
     }
   }
@@ -455,11 +470,7 @@ class ScoringSystem {
         sin(playerCar.angle) * sin(allowedAngle);
     if (alignment < -0.5) {
       _resolvedProps.add(prop);
-      _recordViolation(
-        component: 'One-Way Sign',
-        message: 'WRONG WAY / COUNTERFLOW (-15)',
-        deduction: 15,
-      );
+      _recordViolation(ViolationCatalog.wrongWaySign);
     }
   }
 
@@ -490,11 +501,7 @@ class ScoringSystem {
           sin(playerCar.angle) * sin(entryAngle);
       if (headingDot < -0.80 && playerCar.displayKmh > 4) {
         _resolvedProps.add(prop);
-        _recordViolation(
-          component: 'No U-Turn Sign',
-          message: 'ILLEGAL U-TURN (-10)',
-          deduction: 10,
-        );
+        _recordViolation(ViolationCatalog.illegalUTurn);
       }
     }
   }
@@ -524,11 +531,7 @@ class ScoringSystem {
     if (pedNearCrossing && playerCar.displayKmh > 12) {
       _resolvedProps.add(prop);
       _pedestrianCooldown = 4.0;
-      _recordViolation(
-        component: 'Pedestrian Crossing',
-        message: 'FAILED TO YIELD AT PEDESTRIAN CROSSING (-15)',
-        deduction: 15,
-      );
+      _recordViolation(ViolationCatalog.failedToYieldCrosswalk);
     }
   }
 
@@ -549,19 +552,11 @@ class ScoringSystem {
       );
       if (dist < 48) {
         _pedestrianCooldown = 4.0;
-        _recordViolation(
-          component: 'Pedestrian Safety',
-          message: 'FAILED TO YIELD TO PEDESTRIAN (-20)',
-          deduction: 20,
-        );
+        _recordViolation(ViolationCatalog.failedToYieldPedestrian);
         break;
       } else if (onCrosswalk && dist < 130 && playerCar.displayKmh > 10) {
         _pedestrianCooldown = 4.0;
-        _recordViolation(
-          component: 'Pedestrian Crossing',
-          message: 'DID NOT YIELD AT CROSSWALK (-15)',
-          deduction: 15,
-        );
+        _recordViolation(ViolationCatalog.failedToYieldCrosswalk);
         break;
       }
     }
@@ -573,11 +568,7 @@ class ScoringSystem {
   }) {
     if (isOffRoad && playerCar.displayKmh > 5 && _offRoadCooldown <= 0) {
       _offRoadCooldown = 3.0;
-      _recordViolation(
-        component: 'Road Discipline',
-        message: 'DRIVING ON SIDEWALK / GRASS (-5)',
-        deduction: 5,
-      );
+      _recordViolation(ViolationCatalog.offRoadDriving);
     }
   }
 
@@ -608,11 +599,7 @@ class ScoringSystem {
           sin(playerCar.angle) * sin(activeZone.oneWayAngle!);
       if (dot < -0.5 && _roadMarkingCooldown <= 0) {
         _roadMarkingCooldown = 4.5;
-        _recordViolation(
-          component: 'One-Way Road',
-          message: 'WRONG WAY ON ONE-WAY STREET (-15)',
-          deduction: 15,
-        );
+        _recordViolation(ViolationCatalog.wrongWayOneWayRoad);
         return;
       }
       if (!activeZone.allowLaneChange) {
@@ -624,11 +611,7 @@ class ScoringSystem {
             _wasOnPositiveSideOfSolidWhite != onPositiveSide &&
             _roadMarkingCooldown <= 0) {
           _roadMarkingCooldown = 4.0;
-          _recordViolation(
-            component: 'Solid White Line',
-            message: 'ILLEGAL LANE CHANGE ON SOLID WHITE (-10)',
-            deduction: 10,
-          );
+          _recordViolation(ViolationCatalog.illegalSolidWhiteLaneChange);
         }
         _wasOnPositiveSideOfSolidWhite = onPositiveSide;
       } else {
@@ -665,17 +648,9 @@ class ScoringSystem {
       if (inOncomingHalf && _roadMarkingCooldown <= 0) {
         _roadMarkingCooldown = 4.5;
         if (!activeZone.allowOvertake) {
-          _recordViolation(
-            component: 'Solid Yellow Line',
-            message: 'CROSSED SOLID YELLOW LINE (-15)',
-            deduction: 15,
-          );
+          _recordViolation(ViolationCatalog.crossedSolidYellowLine);
         } else {
-          _recordViolation(
-            component: 'Road Discipline',
-            message: 'COUNTERFLOWING IN ONCOMING LANE (-10)',
-            deduction: 10,
-          );
+          _recordViolation(ViolationCatalog.counterflowOncomingLane);
         }
       }
     }
@@ -706,11 +681,7 @@ class ScoringSystem {
           if (_yellowBoxStopTimer >= 1.2) {
             _yellowBoxStopTimer = 0.0;
             _scenarioRuleCooldown = 4.0;
-            _recordViolation(
-              component: 'Yellow Box',
-              message: 'DO NOT STOP IN YELLOW BOX (-15)',
-              deduction: 15,
-            );
+            _recordViolation(ViolationCatalog.stoppedInYellowBox);
           }
         } else {
           _yellowBoxStopTimer = 0.0;
@@ -720,11 +691,7 @@ class ScoringSystem {
         if (playerCar.displayKmh >= 45) _reachedExpresswaySpeed = true;
         if (_reachedExpresswaySpeed && playerCar.displayKmh < 38) {
           _scenarioRuleCooldown = 5.0;
-          _recordViolation(
-            component: 'Expressway',
-            message: 'BELOW 40 KM/H MIN SPEED (-10)',
-            deduction: 10,
-          );
+          _recordViolation(ViolationCatalog.expresswayBelowMinSpeed);
         }
         break;
       case 'zone_school_pedestrian':
@@ -737,11 +704,7 @@ class ScoringSystem {
           );
           if (pedNear) {
             _scenarioRuleCooldown = 4.0;
-            _recordViolation(
-              component: 'Pedestrian Lane',
-              message: 'DID NOT YIELD AT CROSSWALK (-15)',
-              deduction: 15,
-            );
+            _recordViolation(ViolationCatalog.failedToYieldCrosswalk);
           }
         }
         break;
@@ -754,11 +717,7 @@ class ScoringSystem {
               cos(playerCar.angle) * dy + sin(playerCar.angle) * (-dx);
           if (ccwDot < -0.55) {
             _scenarioRuleCooldown = 4.5;
-            _recordViolation(
-              component: 'Rotunda',
-              message: 'WRONG WAY IN ROTUNDA (GO CCW) (-15)',
-              deduction: 15,
-            );
+            _recordViolation(ViolationCatalog.rotundaWrongWay);
           }
         }
         break;
@@ -768,11 +727,7 @@ class ScoringSystem {
                 currentTile == TileType.crosswalkV) &&
             playerCar.displayKmh <= 1) {
           _scenarioRuleCooldown = 4.0;
-          _recordViolation(
-            component: 'No Parking Zone',
-            message: 'ILLEGAL STOPPING NEAR CROSSWALK/JUNCTION (-10)',
-            deduction: 10,
-          );
+          _recordViolation(ViolationCatalog.illegalNoParkingStop);
         }
         break;
       case 'zone_multilane':
@@ -780,11 +735,7 @@ class ScoringSystem {
                 currentTile == TileType.laneLineV) &&
             playerCar.displayKmh > 55) {
           _scenarioRuleCooldown = 4.0;
-          _recordViolation(
-            component: 'Lane Discipline',
-            message: 'UNSAFE HIGH-SPEED LANE CROSSING (-10)',
-            deduction: 10,
-          );
+          _recordViolation(ViolationCatalog.unsafeHighSpeedLaneChange);
         }
         break;
       default:
@@ -795,20 +746,23 @@ class ScoringSystem {
   // =========================================================================
   // SCORE DEDUCTION & HUD RENDERER
   // =========================================================================
-  void _recordViolation({
-    required String component,
-    required String message,
-    required int deduction,
+  void _recordViolation(
+    ViolationDefinition definition, {
+    String? customBanner,
   }) {
-    score = max(0, score - deduction);
+    final String banner = customBanner ?? definition.hudBannerText;
+    score = max(0, score - definition.deduction);
     violations.add(
       ViolationRecord(
-        component: component,
-        message: message,
-        deduction: deduction,
+        violationId: definition.id,
+        scenarioId: _currentTaskScenarioId,
+        component: definition.component,
+        title: definition.title,
+        message: banner,
+        deduction: definition.deduction,
       ),
     );
-    activeWarningText = message;
+    activeWarningText = banner;
     _warningBannerTimer = 3.0;
   }
 
@@ -890,7 +844,6 @@ class ScoringSystem {
       );
       topBannerY += bannerH + 8.0;
     }
-    // Live Stop Sign Hold Indicator at top-middle of screen
     if (_showStopSignHud) {
       const double stopW = 330;
       const double stopH = 48;
@@ -935,7 +888,6 @@ class ScoringSystem {
           topBannerY + (stopH - stopPainter.height) / 2 - 4,
         ),
       );
-      // Progress bar along bottom of the banner
       final double progress = (_activeStopHoldSeconds / 2.0).clamp(0.0, 1.0);
       const double barMargin = 14.0;
       final double barMaxW = stopW - barMargin * 2;

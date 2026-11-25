@@ -216,7 +216,7 @@ class ScenarioManager {
     if (failed) {
       _showInstructorMessage('Instructor: Failed (${quest.scenario.title})');
     } else {
-      _showInstructorMessage('Instructor: Successful!');
+      _showInstructorMessage('Instructor: Great! Proceed to the next quest.');
     }
 
     currentQuestIndex++;
