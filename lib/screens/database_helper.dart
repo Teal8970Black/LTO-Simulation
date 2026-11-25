@@ -455,7 +455,7 @@ ORDER BY ts.rowid ASC
     return rows.map((r) => Map<String, dynamic>.from(r)).toList();
   }
 
-  
+
     /// Fetches all LTO rules, fines, and demerit penalties from `lto_rules`
   Future<List<Map<String, dynamic>>> getAllLtoRules() async {
     if (kIsWeb) {
@@ -883,6 +883,69 @@ ORDER BY ts.rowid ASC
     return attemptId;
   }
 
+
+  /// Joins `scenarios` with `user_progress` for [username]
+  Future<List<Map<String, dynamic>>> getUserProgressWithScenarios(
+    String username,
+  ) async {
+    final int userId = (await _getUserIdByUsername(username)) ?? 0;
+
+    if (kIsWeb) {
+      final prefs = await SharedPreferences.getInstance();
+      final rawProgress = prefs.getString(_webUserProgressKey);
+      final List<Map<String, dynamic>> progressList =
+          (rawProgress != null && rawProgress.isNotEmpty)
+              ? (jsonDecode(rawProgress) as List)
+                  .map((e) => Map<String, dynamic>.from(e as Map))
+                  .toList()
+              : [];
+
+      const webScenarios = [
+        {'scenario_id': 'zone_intersection', 'name': 'Navigating Your First Busy Intersection', 'difficulty': 'Medium', 'base_passing_scr': 80},
+        {'scenario_id': 'zone_expressway', 'name': 'Merging onto an Expressway', 'difficulty': 'Hard', 'base_passing_scr': 80},
+        {'scenario_id': 'zone_overtaking', 'name': 'Overtaking Safely on a Two-Lane Provincial Road', 'difficulty': 'Medium', 'base_passing_scr': 80},
+        {'scenario_id': 'zone_rotunda', 'name': 'Approaching a Rotunda (Roundabout)', 'difficulty': 'Medium', 'base_passing_scr': 80},
+        {'scenario_id': 'zone_school_pedestrian', 'name': 'Driving Through a School & Pedestrian Zone', 'difficulty': 'Easy', 'base_passing_scr': 80},
+        {'scenario_id': 'zone_roadworks', 'name': 'Navigating Road Construction (Roadworks)', 'difficulty': 'Medium', 'base_passing_scr': 80},
+        {'scenario_id': 'zone_parking', 'name': 'Finding a Legal Place to Park or Drop Off', 'difficulty': 'Easy', 'base_passing_scr': 80},
+        {'scenario_id': 'zone_multilane', 'name': 'Sharing Multi-Lane City Avenues', 'difficulty': 'Medium', 'base_passing_scr': 80},
+        {'scenario_id': 'zone_narrow_bridge', 'name': 'Crossing Narrow Bridges & Two-Way Transitions', 'difficulty': 'Medium', 'base_passing_scr': 80},
+        {'scenario_id': 'zone_railroad', 'name': 'Approaching a Railroad Crossing', 'difficulty': 'Hard', 'base_passing_scr': 80},
+      ];
+
+      return webScenarios.map((s) {
+        final match = progressList.firstWhere(
+          (p) => p['user_id'] == userId && p['scenario_id'] == s['scenario_id'],
+          orElse: () => {'high_score': 0},
+        );
+        return {
+          ...s,
+          'user_id': userId,
+          'high_score': (match['high_score'] as num?)?.toInt() ?? 0,
+        };
+      }).toList();
+    }
+
+    final db = await _database;
+    final rows = await db.rawQuery('''
+      SELECT
+        s.scenario_id,
+        s.name,
+        s.difficulty,
+        s.base_passing_scr,
+        COALESCE(up.high_score, 0) AS high_score
+      FROM scenarios s
+      LEFT JOIN user_progress up
+        ON s.scenario_id = up.scenario_id AND up.user_id = ?
+      WHERE s.scenario_id != 'free_roam'
+      ORDER BY s.rowid ASC
+    ''', [userId]);
+
+    return rows.map((r) => Map<String, dynamic>.from(r)).toList();
+  }
+
+
+
   Future<List<Map<String, dynamic>>> getExamResultsForUser(
     String username,
   ) async {
@@ -913,6 +976,8 @@ ORDER BY ts.rowid ASC
     return rows.map((r) => Map<String, dynamic>.from(r)).toList();
   }
 
+  /// Fetches joined violation_logs + scenarios + lto_rules + lto_traffic_signs
+  /// for a specific exam attempt (used by ProgressScreen).
   Future<List<Map<String, dynamic>>> getViolationLogsForAttempt(
     int attemptId,
   ) async {
@@ -920,39 +985,49 @@ ORDER BY ts.rowid ASC
       final logs = await _readWebViolationLogs();
       return logs.where((l) => l['attempt_id'] == attemptId).map((l) {
         final def = ViolationCatalog.byId[l['rule_id']];
+        final signMatch = _defaultTrafficSigns.firstWhere(
+          (s) => s['sign_id'] == l['sign_id'],
+          orElse: () => const {'name': ''},
+        );
         return {
           ...l,
+          'scenario_name': l['scenario_id'],
           'rule_title': def?.title ?? l['rule_id'],
           'violation_type': def?.component ?? 'Traffic Rule',
           'demerit_penalty': def?.deduction ?? 10,
+          'sign_name': (signMatch['name'] ?? '').toString().isEmpty
+              ? null
+              : signMatch['name'],
         };
       }).toList();
     }
+
     final db = await _database;
     final rows = await db.rawQuery(
       '''
-SELECT
-vl.log_id,
-vl.user_id,
-vl.attempt_id,
-vl.scenario_id,
-COALESCE(s.name, vl.scenario_id) AS scenario_name,
-vl.rule_id,
-COALESCE(r.title, vl.rule_id) AS rule_title,
-COALESCE(r.violation_type, 'Traffic Rule') AS violation_type,
-COALESCE(r.demerit_penalty, 10) AS demerit_penalty,
-vl.sign_id,
-ts.name AS sign_name,
-vl.timestamp
-FROM violation_logs vl
-LEFT JOIN scenarios s ON vl.scenario_id = s.scenario_id
-LEFT JOIN lto_rules r ON vl.rule_id = r.rule_id
-LEFT JOIN lto_traffic_signs ts ON vl.sign_id = ts.sign_id
-WHERE vl.attempt_id = ?
-ORDER BY vl.log_id ASC
-''',
+      SELECT
+        vl.log_id,
+        vl.user_id,
+        vl.attempt_id,
+        vl.scenario_id,
+        COALESCE(s.name, vl.scenario_id) AS scenario_name,
+        vl.rule_id,
+        COALESCE(r.title, vl.rule_id) AS rule_title,
+        COALESCE(r.violation_type, 'Traffic Rule') AS violation_type,
+        COALESCE(r.demerit_penalty, 10) AS demerit_penalty,
+        vl.sign_id,
+        ts.name AS sign_name,
+        vl.timestamp
+      FROM violation_logs vl
+      LEFT JOIN scenarios s ON vl.scenario_id = s.scenario_id
+      LEFT JOIN lto_rules r ON vl.rule_id = r.rule_id
+      LEFT JOIN lto_traffic_signs ts ON vl.sign_id = ts.sign_id
+      WHERE vl.attempt_id = ?
+      ORDER BY vl.log_id ASC
+      ''',
       [attemptId],
     );
     return rows.map((r) => Map<String, dynamic>.from(r)).toList();
   }
+
 }

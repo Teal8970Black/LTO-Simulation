@@ -72,17 +72,25 @@ class _ProgressScreenState extends State<ProgressScreen> {
     }
     switch (rawId) {
       case 'zone_intersection':
-        return 'Signalized Intersection & Yellow Box';
-      case 'zone_school_pedestrian':
-        return 'School Zone & Pedestrian Crossing';
-      case 'zone_rotunda':
-        return 'Rotunda Navigation';
+        return 'Navigating Your First Busy Intersection';
       case 'zone_expressway':
-        return 'Expressway Driving';
-      case 'zone_multilane':
-        return 'Multi-Lane Avenue Discipline';
+        return 'Merging onto an Expressway';
+      case 'zone_overtaking':
+        return 'Overtaking Safely on a Two-Lane Provincial Road';
+      case 'zone_rotunda':
+        return 'Approaching a Rotunda (Roundabout)';
+      case 'zone_school_pedestrian':
+        return 'Driving Through a School & Pedestrian Zone';
+      case 'zone_roadworks':
+        return 'Navigating Road Construction (Roadworks)';
       case 'zone_parking':
-        return 'No Parking & Junction Clearance';
+        return 'Finding a Legal Place to Park or Drop Off';
+      case 'zone_multilane':
+        return 'Sharing Multi-Lane City Avenues';
+      case 'zone_narrow_bridge':
+        return 'Crossing Narrow Bridges & Two-Way Transitions';
+      case 'zone_railroad':
+        return 'Approaching a Railroad Crossing';
       case 'free_roam':
         return 'General City Driving';
       default:
@@ -166,7 +174,6 @@ class _ProgressScreenState extends State<ProgressScreen> {
             );
           }
 
-          // Summary statistics
           final int totalAttempts = results.length;
           final int passedCount = results
               .where((r) => (r['passed'] ?? 0) == 1)
@@ -177,10 +184,9 @@ class _ProgressScreenState extends State<ProgressScreen> {
 
           return Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 650),
+              constraints: const BoxConstraints(maxWidth: 680),
               child: Column(
                 children: [
-                  // Top Stats Header
                   Container(
                     margin: const EdgeInsets.all(16),
                     padding: const EdgeInsets.symmetric(
@@ -214,7 +220,6 @@ class _ProgressScreenState extends State<ProgressScreen> {
                     ),
                   ),
 
-                  // Exam History List
                   Expanded(
                     child: ListView.builder(
                       padding: const EdgeInsets.symmetric(
@@ -308,6 +313,7 @@ class _ProgressScreenState extends State<ProgressScreen> {
                                 attemptId: attemptId,
                                 legacyViolations: legacyViolations,
                                 formatScenarioTitle: _formatScenarioTitle,
+                                formatDate: _formatDate,
                               ),
                             ],
                           ),
@@ -351,12 +357,14 @@ class _ProgressScreenState extends State<ProgressScreen> {
 
 class _AttemptViolationsSection extends StatefulWidget {
   final int attemptId;
-  final List<String> legacyViolations;
+  final List legacyViolations;
   final String Function(String rawId, String? joinedName) formatScenarioTitle;
+  final String Function(String iso) formatDate;
   const _AttemptViolationsSection({
     required this.attemptId,
     required this.legacyViolations,
     required this.formatScenarioTitle,
+    required this.formatDate,
   });
   @override
   State<_AttemptViolationsSection> createState() =>
@@ -394,10 +402,9 @@ class _AttemptViolationsSectionState extends State<_AttemptViolationsSection> {
           );
         }
         final logs = snapshot.data ?? [];
-        // If structured violation_logs exist for this attempt, group by task/scenario
         if (logs.isNotEmpty) {
           final Map<String, List<Map<String, dynamic>>> groupedByTask = {};
-          final Set<String> seenRuleIdsOverall = {};
+          final Set seenRuleIdsOverall = {};
           for (final log in logs) {
             final String scenarioId = (log['scenario_id'] ?? 'free_roam')
                 .toString();
@@ -408,7 +415,6 @@ class _AttemptViolationsSectionState extends State<_AttemptViolationsSection> {
             final String ruleId = (log['rule_id'] ?? '').toString();
             seenRuleIdsOverall.add(ruleId);
             groupedByTask.putIfAbsent(scenarioTitle, () => []);
-            // Deduplicate within each task
             final alreadyInTask = groupedByTask[scenarioTitle]!.any(
               (existing) => existing['rule_id'] == ruleId,
             );
@@ -423,7 +429,7 @@ class _AttemptViolationsSectionState extends State<_AttemptViolationsSection> {
               children: [
                 const Divider(color: Colors.white12),
                 Text(
-                  'Violations Breakdown (${seenRuleIdsOverall.length} unique rule${seenRuleIdsOverall.length == 1 ? '' : 's'} violated):',
+                  'Violation Logs:',
                   style: const TextStyle(
                     color: Colors.orangeAccent,
                     fontWeight: FontWeight.bold,
@@ -436,7 +442,7 @@ class _AttemptViolationsSectionState extends State<_AttemptViolationsSection> {
                   final List<Map<String, dynamic>> taskLogs = entry.value;
                   return Container(
                     margin: const EdgeInsets.only(bottom: 10),
-                    padding: const EdgeInsets.all(10),
+                    padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
                       color: const Color(0xFF1A1F2E),
                       borderRadius: BorderRadius.circular(10),
@@ -449,60 +455,90 @@ class _AttemptViolationsSectionState extends State<_AttemptViolationsSection> {
                           children: [
                             const Icon(
                               Icons.route_rounded,
-                              size: 15,
+                              size: 16,
                               color: Colors.lightBlueAccent,
                             ),
                             const SizedBox(width: 6),
                             Expanded(
                               child: Text(
-                                taskTitle,
+                                'Scenario: $taskTitle',
                                 style: const TextStyle(
                                   color: Colors.lightBlueAccent,
                                   fontWeight: FontWeight.w800,
-                                  fontSize: 12.5,
+                                  fontSize: 13,
                                 ),
                               ),
                             ),
                           ],
                         ),
-                        const SizedBox(height: 6),
+                        const SizedBox(height: 8),
                         ...taskLogs.map((item) {
                           final String ruleTitle =
                               (item['rule_title'] ?? item['rule_id'] ?? '')
                                   .toString();
                           final String violationType =
                               (item['violation_type'] ?? '').toString();
+                          final String? signName = item['sign_name']
+                              ?.toString();
+                          final String timestamp = widget.formatDate(
+                            (item['timestamp'] ?? '').toString(),
+                          );
                           final int penalty =
                               (item['demerit_penalty'] as num?)?.toInt() ?? 10;
-                          return Padding(
-                            padding: const EdgeInsets.only(top: 4),
-                            child: Row(
+                          return Container(
+                            margin: const EdgeInsets.only(top: 6),
+                            padding: const EdgeInsets.all(8),
+                            decoration: BoxDecoration(
+                              color: Colors.black26,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                const Icon(
-                                  Icons.warning_amber_rounded,
-                                  size: 15,
-                                  color: Colors.redAccent,
-                                ),
-                                const SizedBox(width: 6),
-                                Expanded(
-                                  child: Text(
-                                    violationType.isNotEmpty
-                                        ? '$ruleTitle ($violationType)'
-                                        : ruleTitle,
-                                    style: const TextStyle(
-                                      color: Colors.white70,
-                                      fontSize: 12.5,
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Icon(
+                                      Icons.warning_amber_rounded,
+                                      size: 16,
+                                      color: Colors.redAccent,
                                     ),
-                                  ),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: Text(
+                                        'Violation: $ruleTitle',
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 12.5,
+                                        ),
+                                      ),
+                                    ),
+                                    Text(
+                                      '-$penalty pts',
+                                      style: const TextStyle(
+                                        color: Colors.redAccent,
+                                        fontWeight: FontWeight.w900,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                                const SizedBox(width: 8),
-                                Text(
-                                  '-$penalty',
-                                  style: const TextStyle(
-                                    color: Colors.redAccent,
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 12,
+                                const SizedBox(height: 4),
+                                Padding(
+                                  padding: const EdgeInsets.only(left: 22),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'Context: ${(signName != null && signName.isNotEmpty) ? signName : violationType}',
+                                        style: const TextStyle(
+                                          color: Colors.white70,
+                                          fontSize: 11.5,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ],
@@ -517,7 +553,6 @@ class _AttemptViolationsSectionState extends State<_AttemptViolationsSection> {
             ),
           );
         }
-        // Fallback for older exam attempts saved before violation_logs existed
         final uniqueLegacy = widget.legacyViolations.toSet().toList();
         return Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
