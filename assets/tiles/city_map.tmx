@@ -531,7 +531,7 @@
    <point/>
   </object>
  </objectgroup>
- <objectgroup id="6" name="Triggers" visible="0">
+ <objectgroup id="6" name="Triggers">
   <object id="191" name="zone_parking" x="392" y="4860" width="888" height="328"/>
   <object id="192" name="yellow_double_solid_line_h" x="1984.97" y="5376.91" width="1408.79" height="382"/>
   <object id="193" name="zone_multilane" x="1.57576" y="3982.18" width="3288" height="472"/>
