@@ -10,6 +10,8 @@ import 'stop_sign.dart';
 import 'speed_limit_sign.dart';
 import 'one_way.dart';
 import 'no_u_turn.dart';
+import 'school_zone.dart';
+import 'pedestrian_crossing.dart';
 
 class ViolationRecord {
   final String component;
@@ -33,6 +35,7 @@ class ScoringSystem {
   String? _currentSpeedZoneId;
   int? _signOverrideLimit;
   Offset? _signOverrideOrigin;
+  double _signOverrideRange = 900.0;
 
   final List<ViolationRecord> violations = [];
 
@@ -40,9 +43,15 @@ class ScoringSystem {
   String? activeWarningText;
   double _warningBannerTimer = 0.0;
 
+  // Live Stop Sign HUD indicator state
+  bool _showStopSignHud = false;
+  double _activeStopHoldSeconds = 0.0;
+  bool _activeStopCompleted = false;
+
   // State trackers so each sign/zone only triggers once per pass
   final Set<WorldProp> _resolvedProps = {};
   final Set<WorldProp> _stoppedAtSign = {};
+  final Map<WorldProp, double> _stopSignHoldTimers = {};
   final Map<WorldProp, double> _uTurnEntryAngles = {};
   double _speedViolationCooldown = 0.0;
   double _offRoadCooldown = 0.0;
@@ -65,11 +74,16 @@ class ScoringSystem {
     _currentSpeedZoneId = null;
     _signOverrideLimit = null;
     _signOverrideOrigin = null;
+    _signOverrideRange = 900.0;
     violations.clear();
     activeWarningText = null;
     _warningBannerTimer = 0.0;
+    _showStopSignHud = false;
+    _activeStopHoldSeconds = 0.0;
+    _activeStopCompleted = false;
     _resolvedProps.clear();
     _stoppedAtSign.clear();
+    _stopSignHoldTimers.clear();
     _uTurnEntryAngles.clear();
     _speedViolationCooldown = 0.0;
     _offRoadCooldown = 0.0;
@@ -105,6 +119,11 @@ class ScoringSystem {
     if (_pedestrianCooldown > 0) _pedestrianCooldown -= dt;
     if (_roadMarkingCooldown > 0) _roadMarkingCooldown -= dt;
 
+    // Reset Stop Sign HUD state each tick; _evaluateStopSignRule sets it when in approach zone
+    _showStopSignHud = false;
+    _activeStopHoldSeconds = 0.0;
+    _activeStopCompleted = false;
+
     // 1. Resolve road / zone / sign speed limit first
     _resolveRoadSpeedLimit(playerCar: playerCar, scenarioZones: scenarioZones);
 
@@ -115,13 +134,18 @@ class ScoringSystem {
         playerCar.y - prop.worldY,
       );
 
-      // Traffic lights sit on the far side of wide intersections (~650px away)
-      final double maxEvalDist =
-          prop.kind == PropKind.trafficLight ? 750.0 : 260.0;
+      // Wider evaluation windows for far-side traffic lights and wide U-turns
+      double maxEvalDist = 320.0;
+      if (prop.kind == PropKind.trafficLight) {
+        maxEvalDist = 750.0;
+      } else if (prop.kind == PropKind.noUTurnSign) {
+        maxEvalDist = 480.0;
+      }
 
       if (dist > maxEvalDist) {
         _resolvedProps.remove(prop);
         _stoppedAtSign.remove(prop);
+        _stopSignHoldTimers.remove(prop);
         _uTurnEntryAngles.remove(prop);
         continue;
       }
@@ -136,13 +160,33 @@ class ScoringSystem {
           );
           break;
         case PropKind.stopSign:
-          _evaluateStopSignRule(prop: prop, dist: dist, playerCar: playerCar);
+          _evaluateStopSignRule(
+            dt: dt,
+            prop: prop,
+            dist: dist,
+            playerCar: playerCar,
+          );
           break;
         case PropKind.speedLimitSign:
           _evaluateSpeedLimitSignRule(
             prop: prop,
             dist: dist,
             playerCar: playerCar,
+          );
+          break;
+        case PropKind.schoolZoneSign:
+          _evaluateSchoolZoneSignRule(
+            prop: prop,
+            dist: dist,
+            playerCar: playerCar,
+          );
+          break;
+        case PropKind.pedestrianCrossingSign:
+          _evaluatePedestrianCrossingSignRule(
+            prop: prop,
+            dist: dist,
+            playerCar: playerCar,
+            npcs: npcs,
           );
           break;
         case PropKind.oneWaySign:
@@ -227,7 +271,7 @@ class ScoringSystem {
         playerCar.x - _signOverrideOrigin!.dx,
         playerCar.y - _signOverrideOrigin!.dy,
       );
-      if (distFromSign > 900) {
+      if (distFromSign > _signOverrideRange) {
         _signOverrideLimit = null;
         _signOverrideOrigin = null;
       }
@@ -251,19 +295,14 @@ class ScoringSystem {
     final double faceX = cos(prop.facingAngle);
     final double faceY = sin(prop.facingAngle);
 
-    // 1. Car must be approaching the face of the traffic light
     final double headingDot =
         cos(playerCar.angle) * faceX + sin(playerCar.angle) * faceY;
     if (headingDot > -0.70) return;
 
-    // 2. Vector from the far-side pole to the player's car
     final double dx = playerCar.x - prop.worldX;
     final double dy = playerCar.y - prop.worldY;
 
-    // Distance in front of the far-side pole along the road
     final double forwardDistFromPole = dx * faceX + dy * faceY;
-
-    // Lateral offset across the road lanes
     final double lateralDist = (dx * -faceY + dy * faceX).abs();
     if (lateralDist > 420) return;
 
@@ -272,7 +311,6 @@ class ScoringSystem {
       isHorizontalRoad: prop.isHorizontalRoad,
     );
 
-    // 480..660px in front of the far-side pole = exact intersection entry / stop line
     if (signal == LightColor.red &&
         forwardDistFromPole >= 480 &&
         forwardDistFromPole <= 660 &&
@@ -286,47 +324,59 @@ class ScoringSystem {
     }
   }
 
-
   // =========================================================================
-  // SEGMENT 2: STOP SIGN RULE (Failure to Make a Full Stop)
+  // SEGMENT 2: STOP SIGN RULE (Must Make a Full Stop for Minimum 2 Seconds)
   // =========================================================================
   void _evaluateStopSignRule({
+    required double dt,
     required WorldProp prop,
     required double dist,
     required PlayerCar playerCar,
   }) {
     if (_resolvedProps.contains(prop)) return;
-
-    final bool facingPlayer = StopSignComponent.isPointingAtPlayer(
-      signX: prop.worldX,
-      signY: prop.worldY,
-      facingAngle: prop.facingAngle,
-      playerX: playerCar.x,
-      playerY: playerCar.y,
-    );
-
-    if (!facingPlayer) return;
-
-    // Register a full stop anywhere inside the 170px approach zone
-    if (dist < 170 && playerCar.displayKmh <= 2) {
-      _stoppedAtSign.add(prop);
+    final double faceX = cos(prop.facingAngle);
+    final double faceY = sin(prop.facingAngle);
+    // Must be approaching the front face of the stop sign
+    final double headingDot =
+        cos(playerCar.angle) * faceX + sin(playerCar.angle) * faceY;
+    if (headingDot > -0.60) return;
+    final double dx = playerCar.x - prop.worldX;
+    final double dy = playerCar.y - prop.worldY;
+    // Signed distance in front of the sign (+ = before sign, - = past sign)
+    final double forwardDist = dx * faceX + dy * faceY;
+    final double lateralDist = (dx * -faceY + dy * faceX).abs();
+    // Must be on the same road corridor
+    if (lateralDist > 260) return;
+    // 1. Inside the 240px approach zone before the stop line: accumulate stop time & show HUD
+    if (forwardDist >= -20 && forwardDist <= 240) {
+      double held = _stopSignHoldTimers[prop] ?? 0.0;
+      if (playerCar.displayKmh <= 2) {
+        held += dt;
+        _stopSignHoldTimers[prop] = held;
+        if (held >= 2.0) {
+          _stoppedAtSign.add(prop);
+        }
+      }
+      // Show live indicator while in front of the sign; disappears once car passes it
+      _showStopSignHud = true;
+      _activeStopHoldSeconds = held.clamp(0.0, 2.0);
+      _activeStopCompleted = _stoppedAtSign.contains(prop);
     }
-
-    // If car drives right past the sign (< 60px) without ever coming to a stop
-    if (dist < 60 &&
-        !_stoppedAtSign.contains(prop) &&
-        playerCar.displayKmh > 6) {
-      _resolvedProps.add(prop);
-      _recordViolation(
-        component: 'Stop Sign',
-        message: 'DISREGARDED STOP SIGN (-10)',
-        deduction: 10,
-      );
+    // 2. Once the car passes beyond the stop sign (forwardDist < -25) without holding 2s
+    if (forwardDist < -25 && forwardDist >= -140) {
+      if (!_stoppedAtSign.contains(prop) && playerCar.displayKmh > 4) {
+        _resolvedProps.add(prop);
+        _recordViolation(
+          component: 'Stop Sign',
+          message: 'DID NOT YIELD TO STOP SIGN (-10)',
+          deduction: 10,
+        );
+      }
     }
   }
 
   // =========================================================================
-  // SEGMENT 3: SPEED LIMIT SIGN RULE (Updates Limit & Checks Overspeeding)
+  // SEGMENT 3: SPEED LIMIT & SCHOOL ZONE SIGN RULES
   // =========================================================================
   void _evaluateSpeedLimitSignRule({
     required WorldProp prop,
@@ -340,16 +390,35 @@ class ScoringSystem {
       playerX: playerCar.x,
       playerY: playerCar.y,
     );
-
-    if (facingPlayer && dist < 130) {
+    if (facingPlayer && dist < 240) {
       _signOverrideLimit = prop.speedLimit;
       _signOverrideOrigin = Offset(prop.worldX, prop.worldY);
+      _signOverrideRange = 900.0;
       currentSpeedLimit = prop.speedLimit;
     }
   }
 
+  void _evaluateSchoolZoneSignRule({
+    required WorldProp prop,
+    required double dist,
+    required PlayerCar playerCar,
+  }) {
+    final bool facingPlayer = SchoolZoneSignComponent.isPointingAtPlayer(
+      signX: prop.worldX,
+      signY: prop.worldY,
+      facingAngle: prop.facingAngle,
+      playerX: playerCar.x,
+      playerY: playerCar.y,
+    );
+    if (facingPlayer && dist < 240) {
+      _signOverrideLimit = 20;
+      _signOverrideOrigin = Offset(prop.worldX, prop.worldY);
+      _signOverrideRange = 1100.0;
+      currentSpeedLimit = 20;
+    }
+  }
+
   void _evaluateActiveSpeedLimitRule(PlayerCar playerCar) {
-    // Allow a +3 KM/H grace buffer above the posted limit
     if (playerCar.displayKmh > currentSpeedLimit + 3 &&
         _speedViolationCooldown <= 0) {
       _speedViolationCooldown = 5.0;
@@ -369,7 +438,7 @@ class ScoringSystem {
     required double dist,
     required PlayerCar playerCar,
   }) {
-    if (_resolvedProps.contains(prop) || dist > 110) return;
+    if (_resolvedProps.contains(prop) || dist > 220) return;
     final bool facingPlayer = OneWaySignComponent.isPointingAtPlayer(
       signX: prop.worldX,
       signY: prop.worldY,
@@ -378,9 +447,6 @@ class ScoringSystem {
       playerY: playerCar.y,
     );
     if (!facingPlayer || playerCar.displayKmh < 5) return;
-    // Driver approaches opposite to sign's facingAngle (driverHeading ≈ facingAngle + pi).
-    // From the driver's perspective, a Left arrow is driverHeading - pi/2 (= facingAngle + pi/2),
-    // and a Right arrow is driverHeading + pi/2 (= facingAngle - pi/2).
     final double driverHeading = prop.facingAngle + pi;
     final double allowedAngle =
         driverHeading + (prop.oneWayRight ? pi / 2 : -pi / 2);
@@ -413,16 +479,16 @@ class ScoringSystem {
       playerX: playerCar.x,
       playerY: playerCar.y,
     );
-    if (facingPlayer && dist < 150 && !_uTurnEntryAngles.containsKey(prop)) {
+    if (facingPlayer && dist < 260 && !_uTurnEntryAngles.containsKey(prop)) {
       _uTurnEntryAngles[prop] = playerCar.angle;
       return;
     }
-    if (_uTurnEntryAngles.containsKey(prop) && dist < 180) {
+    if (_uTurnEntryAngles.containsKey(prop) && dist < 450) {
       final double entryAngle = _uTurnEntryAngles[prop]!;
       final double headingDot =
           cos(playerCar.angle) * cos(entryAngle) +
           sin(playerCar.angle) * sin(entryAngle);
-      if (headingDot < -0.82 && playerCar.displayKmh > 4) {
+      if (headingDot < -0.80 && playerCar.displayKmh > 4) {
         _resolvedProps.add(prop);
         _recordViolation(
           component: 'No U-Turn Sign',
@@ -434,14 +500,48 @@ class ScoringSystem {
   }
 
   // =========================================================================
-  // SEGMENT 6: PEDESTRIAN & ROAD DISCIPLINE RULES
+  // SEGMENT 6: PEDESTRIAN, CROSSWALK & ROAD DISCIPLINE RULES
   // =========================================================================
+  void _evaluatePedestrianCrossingSignRule({
+    required WorldProp prop,
+    required double dist,
+    required PlayerCar playerCar,
+    required List npcs,
+  }) {
+    if (_resolvedProps.contains(prop) || _pedestrianCooldown > 0) return;
+    final bool facingPlayer =
+        PedestrianCrossingSignComponent.isPointingAtPlayer(
+          signX: prop.worldX,
+          signY: prop.worldY,
+          facingAngle: prop.facingAngle,
+          playerX: playerCar.x,
+          playerY: playerCar.y,
+        );
+    if (!facingPlayer || dist > 220) return;
+    final bool pedNearCrossing = npcs.any(
+      (n) => hypot(playerCar.x - n.worldX, playerCar.y - n.worldY) < 150,
+    );
+    if (pedNearCrossing && playerCar.displayKmh > 12) {
+      _resolvedProps.add(prop);
+      _pedestrianCooldown = 4.0;
+      _recordViolation(
+        component: 'Pedestrian Crossing',
+        message: 'FAILED TO YIELD AT PEDESTRIAN CROSSING (-15)',
+        deduction: 15,
+      );
+    }
+  }
+
   void _evaluatePedestrianRule({
     required PlayerCar playerCar,
     required List npcs,
     required TileType Function(double wx, double wy) getTileAtWorld,
   }) {
     if (_pedestrianCooldown > 0 || playerCar.displayKmh <= 3) return;
+    final TileType currentTile = getTileAtWorld(playerCar.x, playerCar.y);
+    final bool onCrosswalk =
+        currentTile == TileType.crosswalkH ||
+        currentTile == TileType.crosswalkV;
     for (final npc in npcs) {
       final double dist = hypot(
         playerCar.x - npc.worldX,
@@ -453,6 +553,14 @@ class ScoringSystem {
           component: 'Pedestrian Safety',
           message: 'FAILED TO YIELD TO PEDESTRIAN (-20)',
           deduction: 20,
+        );
+        break;
+      } else if (onCrosswalk && dist < 130 && playerCar.displayKmh > 10) {
+        _pedestrianCooldown = 4.0;
+        _recordViolation(
+          component: 'Pedestrian Crossing',
+          message: 'DID NOT YIELD AT CROSSWALK (-15)',
+          deduction: 15,
         );
         break;
       }
@@ -494,7 +602,6 @@ class ScoringSystem {
       _wasOnPositiveSideOfSolidWhite = null;
       return;
     }
-    // 1. One-Way White Zone Counterflow Check
     if (!activeZone.isTwoWay && activeZone.oneWayAngle != null) {
       final double dot =
           cos(playerCar.angle) * cos(activeZone.oneWayAngle!) +
@@ -508,7 +615,6 @@ class ScoringSystem {
         );
         return;
       }
-      // 2. Solid White Line (No Lane Changing Allowed)
       if (!activeZone.allowLaneChange) {
         final bool onPositiveSide = activeZone.isHorizontal
             ? playerCar.y >= activeZone.bounds.center.dy
@@ -530,16 +636,11 @@ class ScoringSystem {
       }
     } else if (activeZone.isTwoWay) {
       _wasOnPositiveSideOfSolidWhite = null;
-
-      // --- REPLACE FROM HERE ---
       final double roadSpan = activeZone.isHorizontal
-          ? activeZone.bounds.height  
+          ? activeZone.bounds.height
           : activeZone.bounds.width;
       final double centerBuffer = max(28.0, roadSpan * 0.14);
-      // It replaces the old const double centerBuffer = 22.0; block so wide avenues get a proportional center grace margin and turns don't trigger false counterflow penalties.
-
       bool inOncomingHalf = false;
-
       if (activeZone.isHorizontal) {
         final bool headingEast = cos(playerCar.angle) > 0.65;
         final bool headingWest = cos(playerCar.angle) < -0.65;
@@ -561,18 +662,15 @@ class ScoringSystem {
           inOncomingHalf = true;
         }
       }
-      // --- TO HERE ---
       if (inOncomingHalf && _roadMarkingCooldown <= 0) {
         _roadMarkingCooldown = 4.5;
         if (!activeZone.allowOvertake) {
-          // Solid Yellow or Double Solid Yellow Line
           _recordViolation(
             component: 'Solid Yellow Line',
             message: 'CROSSED SOLID YELLOW LINE (-15)',
             deduction: 15,
           );
         } else {
-          // Broken Yellow Line (counterflowing into oncoming lane)
           _recordViolation(
             component: 'Road Discipline',
             message: 'COUNTERFLOWING IN ONCOMING LANE (-10)',
@@ -648,7 +746,6 @@ class ScoringSystem {
         }
         break;
       case 'zone_rotunda':
-        // Matches the 30 KM/H zone speed limit AND checks counter-clockwise circulation!
         final Rect? rotunda = scenarioZones['zone_rotunda'];
         if (rotunda != null && playerCar.displayKmh > 6) {
           final double dx = playerCar.x - rotunda.center.dx;
@@ -715,7 +812,7 @@ class ScoringSystem {
     _warningBannerTimer = 3.0;
   }
 
-  /// Draws the Score & Active Speed Limit badge + Violation Alert Banner
+  /// Draws the Score & Active Speed Limit badge + Violation & Stop Sign HUD Banners
   void renderHUD(Canvas canvas, double screenWidth) {
     final scoreBg = RRect.fromRectAndRadius(
       const Rect.fromLTWH(230, 24, 185, 100),
@@ -753,12 +850,13 @@ class ScoringSystem {
       textDirection: TextDirection.ltr,
     )..layout();
     limitPainter.paint(canvas, const Offset(244, 66));
+    double topBannerY = 24.0;
     if (activeWarningText != null) {
       const double bannerW = 360;
       const double bannerH = 44;
       final double bannerX = (screenWidth - bannerW) / 2;
       final bannerRect = RRect.fromRectAndRadius(
-        Rect.fromLTWH(bannerX, 24, bannerW, bannerH),
+        Rect.fromLTWH(bannerX, topBannerY, bannerW, bannerH),
         const Radius.circular(10),
       );
       canvas.drawRRect(
@@ -787,9 +885,80 @@ class ScoringSystem {
         canvas,
         Offset(
           bannerX + (bannerW - alertPainter.width) / 2,
-          24 + (bannerH - alertPainter.height) / 2,
+          topBannerY + (bannerH - alertPainter.height) / 2,
         ),
       );
+      topBannerY += bannerH + 8.0;
+    }
+    // Live Stop Sign Hold Indicator at top-middle of screen
+    if (_showStopSignHud) {
+      const double stopW = 330;
+      const double stopH = 48;
+      final double stopX = (screenWidth - stopW) / 2;
+      final stopRect = RRect.fromRectAndRadius(
+        Rect.fromLTWH(stopX, topBannerY, stopW, stopH),
+        const Radius.circular(10),
+      );
+      final Color bgColor = _activeStopCompleted
+          ? const Color(0xFF1B5E20).withValues(alpha: 0.92)
+          : (_activeStopHoldSeconds > 0
+                ? const Color(0xFFE65100).withValues(alpha: 0.92)
+                : const Color(0xFFB71C1C).withValues(alpha: 0.90));
+      canvas.drawRRect(stopRect, Paint()..color = bgColor);
+      canvas.drawRRect(
+        stopRect,
+        Paint()
+          ..color = Colors.white
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5,
+      );
+      final String label = _activeStopCompleted
+          ? '✅ STOP COMPLETE — SAFE TO PROCEED'
+          : (_activeStopHoldSeconds > 0
+                ? '🛑 FULL STOP: ${_activeStopHoldSeconds.toStringAsFixed(1)}s / 2.0s'
+                : '🛑 STOP SIGN AHEAD — HOLD 2.0s');
+      final stopPainter = TextPainter(
+        text: TextSpan(
+          text: label,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 13.5,
+            fontWeight: FontWeight.w900,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      stopPainter.paint(
+        canvas,
+        Offset(
+          stopX + (stopW - stopPainter.width) / 2,
+          topBannerY + (stopH - stopPainter.height) / 2 - 4,
+        ),
+      );
+      // Progress bar along bottom of the banner
+      final double progress = (_activeStopHoldSeconds / 2.0).clamp(0.0, 1.0);
+      const double barMargin = 14.0;
+      final double barMaxW = stopW - barMargin * 2;
+      final double barY = topBannerY + stopH - 8.0;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(stopX + barMargin, barY, barMaxW, 4),
+          const Radius.circular(2),
+        ),
+        Paint()..color = Colors.white.withValues(alpha: 0.25),
+      );
+      if (progress > 0) {
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(stopX + barMargin, barY, barMaxW * progress, 4),
+            const Radius.circular(2),
+          ),
+          Paint()
+            ..color = _activeStopCompleted
+                ? Colors.greenAccent
+                : Colors.amberAccent,
+        );
+      }
     }
   }
 }
