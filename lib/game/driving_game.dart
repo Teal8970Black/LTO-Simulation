@@ -786,9 +786,7 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
       isOffRoad: isOffRoad,
       getTileAtWorld: getTileAtWorld,
       scenarioZones: scenarioZones,
-      activeScenarioId: scenarioManager.isInActiveZone
-          ? scenarioManager.currentQuest?.scenario.id
-          : null,
+      activeScenarioId: scenarioManager.currentQuest?.scenario.id,
       roadZones: roadZones,
     );
     _trafficManager.update(

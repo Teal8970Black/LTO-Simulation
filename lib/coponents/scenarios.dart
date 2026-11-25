@@ -108,27 +108,6 @@ class ScenarioManager {
       ? activeQuests[currentQuestIndex]
       : null;
 
-  /// Picks 4 random quests out of the 10 and resets the exam state
-  // void startNewExam(ScoringSystem scoringSystem) {
-  //   final List<DrivingScenario> shuffled = List.of(allScenarios)
-  //     ..shuffle(Random());
-  //   activeQuests
-  //     ..clear()
-  //     ..addAll(shuffled.take(4).map((s) => QuestProgress(s)));
-
-  //   currentQuestIndex = 0;
-  //   isInActiveZone = false;
-  //   isExamFinished = false;
-  //   finalAverageScore = 0.0;
-  //   scoringSystem.reset();
-  //   scoringSystem.currentSpeedLimit = activeQuests.first.scenario.speedLimit;
-
-  //   _showInstructorMessage(
-  //     'Instructor: Complete the 4 driving scenarios. Good luck!',
-  //   );
-  // }
-
-
   /// Picks up to 4 random quests from the zones actually placed on the map
   void startNewExam(
     ScoringSystem scoringSystem,
@@ -152,11 +131,11 @@ class ScenarioManager {
     finalAverageScore = 0.0;
     scoringSystem.reset();
 
-
     _showInstructorMessage(
       'Instructor: Complete the ${activeQuests.length} driving scenarios. Good luck!',
     );
   }
+  
 
   /// Called every frame from LTODrivingSim.update()
   void update(
@@ -231,11 +210,12 @@ class ScenarioManager {
       finalAverageScore = sum / activeQuests.length;
       isExamFinished = true;
     } else {
-      // Reset live score to 100 for the next quest
-      scoringSystem.reset();
+      // Reset live score to 100 for the next quest while preserving exam-wide violations
+      scoringSystem.resetForNextQuest();
     }
   }
 
+  
   void _showInstructorMessage(String msg) {
     instructorToast = msg;
     _toastTimer = 3.5;
@@ -252,8 +232,6 @@ class ScenarioManager {
     const double panelX = 24.0;
     const double panelY = 136.0;
     const double panelW = 310.0;
-
-    // Estimate dynamic height based on active description
     const double panelH = 265.0;
 
     canvas.drawRRect(
@@ -332,72 +310,72 @@ class ScenarioManager {
         );
       }
       cursorY += titlePainter.height + 6;
-      // Show Description ONLY for the currently active task
-      if (isCurrent) {
-        _paintText(
-          canvas,
-          text: 'Description:',
-          offset: Offset(panelX + 24, cursorY),
-          style: const TextStyle(
-            color: Colors.amberAccent,
-            fontSize: 11,
-            fontWeight: FontWeight.bold,
-          ),
-        );
-        cursorY += 15;
-        final descPainter = TextPainter(
-          text: TextSpan(
-            text: q.scenario.description,
-            style: const TextStyle(
-              color: Colors.white70,
-              fontSize: 11,
-              height: 1.25,
-            ),
-          ),
-          textDirection: TextDirection.ltr,
-          maxLines: 3,
-        )..layout(maxWidth: panelW - 40);
-        descPainter.paint(canvas, Offset(panelX + 24, cursorY));
-        cursorY += descPainter.height + 10;
-      }
-    }
-    // Instructor Feedback Banner ("Successful" / "Failed")
-    if (instructorToast != null) {
-      const double toastW = 360;
-      final double toastX = (screenWidth - toastW) / 2;
-      final bool isBad = instructorToast!.contains('Failed');
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromLTWH(toastX, 78, toastW, 38),
-          const Radius.circular(10),
-        ),
-        Paint()
-          ..color = (isBad ? const Color(0xFFC62828) : const Color(0xFF2E7D32))
-              .withValues(alpha: 0.92),
-      );
-      _paintText(
-        canvas,
-        text: instructorToast!,
-        offset: Offset(toastX + 16, 89),
-        style: const TextStyle(
-          color: Colors.white,
-          fontSize: 13.5,
-          fontWeight: FontWeight.bold,
-        ),
-      );
-    }
-  }
 
-  void _paintText(
-    Canvas canvas, {
-    required String text,
-    required Offset offset,
-    required TextStyle style,
-  }) {
-    final tp = TextPainter(
-      text: TextSpan(text: text, style: style),
-      textDirection: TextDirection.ltr,
-    )..layout();
-    tp.paint(canvas, offset);
-  }
+// Show Description ONLY for the currently active task
+if (isCurrent) {
+_paintText(
+canvas,
+text: 'Description:',
+offset: Offset(panelX + 24, cursorY),
+style: const TextStyle(
+color: Colors.amberAccent,
+fontSize: 11,
+fontWeight: FontWeight.bold,
+),
+);
+cursorY += 15;
+final descPainter = TextPainter(
+text: TextSpan(
+text: q.scenario.description,
+style: const TextStyle(
+color: Colors.white70,
+fontSize: 11,
+height: 1.25,
+),
+),
+textDirection: TextDirection.ltr,
+maxLines: 3,
+)..layout(maxWidth: panelW - 40);
+descPainter.paint(canvas, Offset(panelX + 24, cursorY));
+cursorY += descPainter.height + 10;
+}
+}
+// Instructor Feedback Banner ("Successful" / "Failed")
+if (instructorToast != null) {
+const double toastW = 360;
+final double toastX = (screenWidth - toastW) / 2;
+final bool isBad = instructorToast!.contains('Failed');
+canvas.drawRRect(
+RRect.fromRectAndRadius(
+Rect.fromLTWH(toastX, 78, toastW, 38),
+const Radius.circular(10),
+),
+Paint()
+..color = (isBad ? const Color(0xFFC62828) : const Color(0xFF2E7D32))
+.withValues(alpha: 0.92),
+);
+_paintText(
+canvas,
+text: instructorToast!,
+offset: Offset(toastX + 16, 89),
+style: const TextStyle(
+color: Colors.white,
+fontSize: 13.5,
+fontWeight: FontWeight.bold,
+),
+);
+}
+}
+void _paintText(
+Canvas canvas, {
+required String text,
+required Offset offset,
+required TextStyle style,
+}) {
+final tp = TextPainter(
+text: TextSpan(text: text, style: style),
+textDirection: TextDirection.ltr,
+)..layout();
+tp.paint(canvas, offset);
+}
 }

@@ -1,6 +1,7 @@
 import 'package:flame/game.dart';
 import 'package:flutter/material.dart';
 
+import '../coponents/scoring_system.dart';
 import '../game/driving_game.dart';
 import '../coponents/scenarios.dart';
 import 'database_helper.dart';
@@ -33,14 +34,28 @@ class _GameScreenState extends State<GameScreen> {
 
     final int finalScore = manager.finalAverageScore.round();
     final bool passed = manager.isExamPassed;
+
+    // Deduplicated overall violation messages for quick summary display
     final List<String> violationMessages =
-        scoring.violations.map((v) => v.message).toList();
+        scoring.uniqueOverallViolations.map((v) => v.message).toList();
+
+    // Per-task deduplicated violation records for violation_logs
+    final Map<String, List<ViolationRecord>> violationsByTask =
+        scoring.uniqueViolationsByTask;
+
+    // Per-scenario scores for user_progress
+    final Map<String, int> scenarioScores = {
+      for (final q in manager.activeQuests)
+        if (q.recordedScore != null) q.scenario.id: q.recordedScore!,
+    };
 
     await DatabaseHelper.instance.saveExamResult(
       username: widget.username,
       score: finalScore,
       passed: passed,
       violations: violationMessages,
+      violationsByTask: violationsByTask,
+      scenarioScores: scenarioScores,
     );
   }
 

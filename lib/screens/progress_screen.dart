@@ -53,7 +53,7 @@ class _ProgressScreenState extends State<ProgressScreen> {
     return '${months[dt.month - 1]} ${dt.day}, ${dt.year} • $hour:$min $period';
   }
 
-  List<String> _parseViolations(dynamic raw) {
+  List<String> _parseLegacyViolations(dynamic raw) {
     if (raw == null) return [];
     try {
       final decoded = jsonDecode(raw.toString());
@@ -62,6 +62,32 @@ class _ProgressScreenState extends State<ProgressScreen> {
       }
     } catch (_) {}
     return [];
+  }
+
+  String _formatScenarioTitle(String rawId, String? joinedName) {
+    if (joinedName != null &&
+        joinedName.trim().isNotEmpty &&
+        joinedName != rawId) {
+      return joinedName;
+    }
+    switch (rawId) {
+      case 'zone_intersection':
+        return 'Signalized Intersection & Yellow Box';
+      case 'zone_school_pedestrian':
+        return 'School Zone & Pedestrian Crossing';
+      case 'zone_rotunda':
+        return 'Rotunda Navigation';
+      case 'zone_expressway':
+        return 'Expressway Driving';
+      case 'zone_multilane':
+        return 'Multi-Lane Avenue Discipline';
+      case 'zone_parking':
+        return 'No Parking & Junction Clearance';
+      case 'free_roam':
+        return 'General City Driving';
+      default:
+        return rawId.replaceAll('_', ' ').toUpperCase();
+    }
   }
 
   @override
@@ -198,14 +224,14 @@ class _ProgressScreenState extends State<ProgressScreen> {
                       itemCount: results.length,
                       itemBuilder: (context, index) {
                         final row = results[index];
+                        final int attemptId = (row['id'] as num?)?.toInt() ?? 0;
                         final int score = (row['score'] as num?)?.toInt() ?? 0;
                         final bool passed = (row['passed'] ?? 0) == 1;
                         final String dateStr = _formatDate(
                           (row['played_at'] ?? '').toString(),
                         );
-                        final List<String> violations = _parseViolations(
-                          row['violations'],
-                        );
+                        final List<String> legacyViolations =
+                            _parseLegacyViolations(row['violations']);
 
                         return Card(
                           color: const Color(0xFF232323),
@@ -278,60 +304,10 @@ class _ProgressScreenState extends State<ProgressScreen> {
                               ),
                             ),
                             children: [
-                              Padding(
-                                padding: const EdgeInsets.fromLTRB(
-                                  16,
-                                  0,
-                                  16,
-                                  14,
-                                ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    const Divider(color: Colors.white12),
-                                    Text(
-                                      violations.isEmpty
-                                          ? 'Clean drive! Zero traffic violations recorded.'
-                                          : 'Recorded Violations (${violations.length}):',
-                                      style: TextStyle(
-                                        color: violations.isEmpty
-                                            ? Colors.greenAccent
-                                            : Colors.orangeAccent,
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 13,
-                                      ),
-                                    ),
-                                    if (violations.isNotEmpty) ...[
-                                      const SizedBox(height: 6),
-                                      ...violations.map(
-                                        (v) => Padding(
-                                          padding: const EdgeInsets.only(
-                                            bottom: 4,
-                                          ),
-                                          child: Row(
-                                            children: [
-                                              const Icon(
-                                                Icons.warning_amber_rounded,
-                                                size: 16,
-                                                color: Colors.redAccent,
-                                              ),
-                                              const SizedBox(width: 6),
-                                              Expanded(
-                                                child: Text(
-                                                  v,
-                                                  style: const TextStyle(
-                                                    color: Colors.white70,
-                                                    fontSize: 13,
-                                                  ),
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ],
-                                ),
+                              _AttemptViolationsSection(
+                                attemptId: attemptId,
+                                legacyViolations: legacyViolations,
+                                formatScenarioTitle: _formatScenarioTitle,
                               ),
                             ],
                           ),
@@ -369,6 +345,229 @@ class _ProgressScreenState extends State<ProgressScreen> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _AttemptViolationsSection extends StatefulWidget {
+  final int attemptId;
+  final List<String> legacyViolations;
+  final String Function(String rawId, String? joinedName) formatScenarioTitle;
+  const _AttemptViolationsSection({
+    required this.attemptId,
+    required this.legacyViolations,
+    required this.formatScenarioTitle,
+  });
+  @override
+  State<_AttemptViolationsSection> createState() =>
+      _AttemptViolationsSectionState();
+}
+
+class _AttemptViolationsSectionState extends State<_AttemptViolationsSection> {
+  late Future<List<Map<String, dynamic>>> _logsFuture;
+  @override
+  void initState() {
+    super.initState();
+    _logsFuture = DatabaseHelper.instance.getViolationLogsForAttempt(
+      widget.attemptId,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<List<Map<String, dynamic>>>(
+      future: _logsFuture,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Padding(
+            padding: EdgeInsets.all(16),
+            child: Center(
+              child: SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: Colors.amber,
+                ),
+              ),
+            ),
+          );
+        }
+        final logs = snapshot.data ?? [];
+        // If structured violation_logs exist for this attempt, group by task/scenario
+        if (logs.isNotEmpty) {
+          final Map<String, List<Map<String, dynamic>>> groupedByTask = {};
+          final Set<String> seenRuleIdsOverall = {};
+          for (final log in logs) {
+            final String scenarioId = (log['scenario_id'] ?? 'free_roam')
+                .toString();
+            final String scenarioTitle = widget.formatScenarioTitle(
+              scenarioId,
+              log['scenario_name']?.toString(),
+            );
+            final String ruleId = (log['rule_id'] ?? '').toString();
+            seenRuleIdsOverall.add(ruleId);
+            groupedByTask.putIfAbsent(scenarioTitle, () => []);
+            // Deduplicate within each task
+            final alreadyInTask = groupedByTask[scenarioTitle]!.any(
+              (existing) => existing['rule_id'] == ruleId,
+            );
+            if (!alreadyInTask) {
+              groupedByTask[scenarioTitle]!.add(log);
+            }
+          }
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Divider(color: Colors.white12),
+                Text(
+                  'Violations Breakdown (${seenRuleIdsOverall.length} unique rule${seenRuleIdsOverall.length == 1 ? '' : 's'} violated):',
+                  style: const TextStyle(
+                    color: Colors.orangeAccent,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 13,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                ...groupedByTask.entries.map((entry) {
+                  final String taskTitle = entry.key;
+                  final List<Map<String, dynamic>> taskLogs = entry.value;
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 10),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF1A1F2E),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: Colors.white10),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(
+                              Icons.route_rounded,
+                              size: 15,
+                              color: Colors.lightBlueAccent,
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                taskTitle,
+                                style: const TextStyle(
+                                  color: Colors.lightBlueAccent,
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 12.5,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        ...taskLogs.map((item) {
+                          final String ruleTitle =
+                              (item['rule_title'] ?? item['rule_id'] ?? '')
+                                  .toString();
+                          final String violationType =
+                              (item['violation_type'] ?? '').toString();
+                          final int penalty =
+                              (item['demerit_penalty'] as num?)?.toInt() ?? 10;
+                          return Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Icon(
+                                  Icons.warning_amber_rounded,
+                                  size: 15,
+                                  color: Colors.redAccent,
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    violationType.isNotEmpty
+                                        ? '$ruleTitle ($violationType)'
+                                        : ruleTitle,
+                                    style: const TextStyle(
+                                      color: Colors.white70,
+                                      fontSize: 12.5,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  '-$penalty',
+                                  style: const TextStyle(
+                                    color: Colors.redAccent,
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        }),
+                      ],
+                    ),
+                  );
+                }),
+              ],
+            ),
+          );
+        }
+        // Fallback for older exam attempts saved before violation_logs existed
+        final uniqueLegacy = widget.legacyViolations.toSet().toList();
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Divider(color: Colors.white12),
+              Text(
+                uniqueLegacy.isEmpty
+                    ? 'Clean drive! Zero traffic violations recorded.'
+                    : 'Recorded Violations (${uniqueLegacy.length}):',
+                style: TextStyle(
+                  color: uniqueLegacy.isEmpty
+                      ? Colors.greenAccent
+                      : Colors.orangeAccent,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 13,
+                ),
+              ),
+              if (uniqueLegacy.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                ...uniqueLegacy.map(
+                  (v) => Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.warning_amber_rounded,
+                          size: 16,
+                          color: Colors.redAccent,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            v,
+                            style: const TextStyle(
+                              color: Colors.white70,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
     );
   }
 }

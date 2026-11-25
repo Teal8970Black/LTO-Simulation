@@ -127,6 +127,35 @@ class ScoringSystem {
     _scenarioRuleCooldown = 0.0;
     _reachedExpresswaySpeed = false;
   }
+  
+    /// Resets live quest score & timers between quests while preserving exam-wide violations
+  void resetForNextQuest() {
+    score = 100;
+    currentSpeedLimit = defaultRoadLimit;
+    _currentSpeedZoneId = null;
+    _signOverrideLimit = null;
+    _signOverrideOrigin = null;
+    _signOverrideRange = 900.0;
+    activeWarningText = null;
+    _warningBannerTimer = 0.0;
+    _showStopSignHud = false;
+    _activeStopHoldSeconds = 0.0;
+    _activeStopCompleted = false;
+    _resolvedProps.clear();
+    _stoppedAtSign.clear();
+    _stopSignHoldTimers.clear();
+    _uTurnEntryAngles.clear();
+    _speedViolationCooldown = 0.0;
+    _offRoadCooldown = 0.0;
+    _pedestrianCooldown = 0.0;
+    _roadMarkingCooldown = 0.0;
+    _lastRoadZone = null;
+    _wasOnPositiveSideOfSolidWhite = null;
+    _yellowBoxStopTimer = 0.0;
+    _scenarioRuleCooldown = 0.0;
+    _reachedExpresswaySpeed = false;
+  }
+
 
   /// Main tick called from LTODrivingSim.update()
   void update(
