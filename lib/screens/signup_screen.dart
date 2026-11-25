@@ -55,7 +55,6 @@ class _SignUpScreenState extends State<SignUpScreen> {
       ),
     );
 
-    // TODO: Navigate to your Home/Main Menu screen here
       Navigator.pushReplacement(
     context,
     MaterialPageRoute(
