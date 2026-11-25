@@ -480,9 +480,6 @@ class _AttemptViolationsSectionState extends State<_AttemptViolationsSection> {
                               (item['violation_type'] ?? '').toString();
                           final String? signName = item['sign_name']
                               ?.toString();
-                          final String timestamp = widget.formatDate(
-                            (item['timestamp'] ?? '').toString(),
-                          );
                           final int penalty =
                               (item['demerit_penalty'] as num?)?.toInt() ?? 10;
                           return Container(
