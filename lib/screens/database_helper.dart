@@ -1030,4 +1030,72 @@ ORDER BY ts.rowid ASC
     return rows.map((r) => Map<String, dynamic>.from(r)).toList();
   }
 
+
+  /// Fetches all raw rows for any ERD table (used by DatabaseViewerScreen)
+  /// To show the database (small feature)
+  Future<List<Map<String, dynamic>>> getTableRows(String tableName) async {
+    const allowedTables = {
+      'users',
+      'scenarios',
+      'lto_rules',
+      'lto_traffic_signs',
+      'user_progress',
+      'violation_logs',
+      'exam_results',
+    };
+    if (!allowedTables.contains(tableName)) return [];
+
+    if (kIsWeb) {
+      switch (tableName) {
+        case 'users':
+          final users = await _readWebUsers();
+          return List<Map<String, dynamic>>.from(
+            users
+                .whereType<Map>()
+                .map((u) => Map<String, dynamic>.from(u)),
+          );
+        case 'scenarios':
+          const rawScenarios = [
+            {'scenario_id': 'zone_intersection', 'name': 'Navigating Your First Busy Intersection', 'difficulty': 'Medium', 'base_passing_scr': 80},
+            {'scenario_id': 'zone_expressway', 'name': 'Merging onto an Expressway', 'difficulty': 'Hard', 'base_passing_scr': 80},
+            {'scenario_id': 'zone_overtaking', 'name': 'Overtaking Safely on a Two-Lane Provincial Road', 'difficulty': 'Medium', 'base_passing_scr': 80},
+            {'scenario_id': 'zone_rotunda', 'name': 'Approaching a Rotunda (Roundabout)', 'difficulty': 'Medium', 'base_passing_scr': 80},
+            {'scenario_id': 'zone_school_pedestrian', 'name': 'Driving Through a School & Pedestrian Zone', 'difficulty': 'Easy', 'base_passing_scr': 80},
+            {'scenario_id': 'zone_roadworks', 'name': 'Navigating Road Construction (Roadworks)', 'difficulty': 'Medium', 'base_passing_scr': 80},
+            {'scenario_id': 'zone_parking', 'name': 'Finding a Legal Place to Park or Drop Off', 'difficulty': 'Easy', 'base_passing_scr': 80},
+            {'scenario_id': 'zone_multilane', 'name': 'Sharing Multi-Lane City Avenues', 'difficulty': 'Medium', 'base_passing_scr': 80},
+            {'scenario_id': 'zone_narrow_bridge', 'name': 'Crossing Narrow Bridges & Two-Way Transitions', 'difficulty': 'Medium', 'base_passing_scr': 80},
+            {'scenario_id': 'zone_railroad', 'name': 'Approaching a Railroad Crossing', 'difficulty': 'Hard', 'base_passing_scr': 80},
+            {'scenario_id': 'free_roam', 'name': 'General City Driving', 'difficulty': 'Normal', 'base_passing_scr': 80},
+          ];
+          return rawScenarios
+              .map((s) => Map<String, dynamic>.from(s))
+              .toList();
+        case 'lto_rules':
+          return await getAllLtoRules();
+        case 'lto_traffic_signs':
+          return _defaultTrafficSigns
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
+        case 'user_progress':
+          final prefs = await SharedPreferences.getInstance();
+          final raw = prefs.getString(_webUserProgressKey);
+          if (raw == null || raw.isEmpty) return <Map<String, dynamic>>[];
+          final decoded = jsonDecode(raw) as List;
+          return decoded
+              .map((e) => Map<String, dynamic>.from(e as Map))
+              .toList();
+        case 'violation_logs':
+          return await _readWebViolationLogs();
+        case 'exam_results':
+          return await _readWebScores();
+      }
+    }
+
+
+    final db = await _database;
+    final rows = await db.query(tableName);
+    return rows.map((r) => Map<String, dynamic>.from(r)).toList();
+  }
+
 }

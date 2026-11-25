@@ -1,9 +1,8 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
 
 import 'database_helper.dart';
 import 'login_screen.dart';
+import 'database_viewer_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   final String username;
@@ -17,7 +16,6 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   Map<String, dynamic>? _user;
   bool _isLoading = true;
-  bool _showHashedPassword = false;
 
   static const List<String> _licenseOptions = [
     'Student Permit',
@@ -42,21 +40,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     });
   }
 
-  /// Displays a clean SHA-style hex hash preview of the stored password
-  String _formatPasswordHash(String rawPassword) {
-    if (rawPassword.isEmpty) return '••••••••••••';
-    final bytes = utf8.encode(rawPassword);
-    int h1 = 0x811c9dc5;
-    int h2 = 0x01000193;
-    for (final b in bytes) {
-      h1 ^= b;
-      h1 = (h1 * 0x01000193) & 0xFFFFFFFF;
-      h2 ^= (b * 31);
-      h2 = (h2 * 0x1b873593) & 0xFFFFFFFF;
-    }
-    final hex1 = h1.toRadixString(16).padLeft(8, '0');
-    final hex2 = h2.toRadixString(16).padLeft(8, '0');
-    return 'sha256:$hex1$hex2••••••••';
+  /// Displays the password masked entirely with asterisks (*)
+  String _maskPassword(String rawPassword) {
+    if (rawPassword.isEmpty) return '********';
+    return '*' * rawPassword.length;
   }
 
   String _formatDate(String? iso) {
@@ -306,6 +293,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         (_user?['license_target'] ?? 'Non-Professional').toString();
     final int demeritPoints = (_user?['demerit_points'] as num?)?.toInt() ?? 0;
     final String createdAt = _formatDate(_user?['created_at']?.toString());
+
     return Scaffold(
       backgroundColor: const Color(0xFF141824),
       appBar: AppBar(
@@ -414,43 +402,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             value: email,
                           ),
                           const Divider(height: 1, color: Colors.white10),
-                          ListTile(
-                            leading: const Icon(
-                              Icons.lock_outline,
-                              color: Colors.amber,
-                            ),
-                            title: const Text(
-                              'Password (Hashed)',
-                              style: TextStyle(
-                                color: Colors.white54,
-                                fontSize: 12,
-                              ),
-                            ),
-                            subtitle: Text(
-                              _showHashedPassword
-                                  ? _formatPasswordHash(rawPassword)
-                                  : '••••••••••••••••••••',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontFamily: 'monospace',
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            trailing: IconButton(
-                              icon: Icon(
-                                _showHashedPassword
-                                    ? Icons.visibility_off
-                                    : Icons.visibility,
-                                color: Colors.white54,
-                              ),
-                              tooltip: 'Toggle hash preview',
-                              onPressed: () {
-                                setState(() {
-                                  _showHashedPassword = !_showHashedPassword;
-                                });
-                              },
-                            ),
+                          _infoTile(
+                            icon: Icons.lock_outline,
+                            label: 'Password',
+                            value: _maskPassword(rawPassword),
                           ),
                           const Divider(height: 1, color: Colors.white10),
                           _infoTile(
@@ -543,6 +498,36 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         icon: const Icon(Icons.key_rounded),
                         label: const Text(
                           'CHANGE PASSWORD',
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            letterSpacing: 0.8,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.lightBlueAccent,
+                          side: const BorderSide(color: Colors.lightBlueAccent),
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        onPressed: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => const DatabaseViewerScreen(),
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.storage_rounded),
+                        label: const Text(
+                          'VIEW DATABASE TABLES',
                           style: TextStyle(
                             fontWeight: FontWeight.bold,
                             letterSpacing: 0.8,
