@@ -4,11 +4,11 @@ import 'screens/game_screen.dart';
 import 'screens/tutorial.dart';
 import 'screens/manual_screen.dart';
 import 'screens/progress_screen.dart';
+import 'screens/settings_screen.dart';
 
 class MainMenu extends StatelessWidget {
   final String username;
   const MainMenu({super.key, required this.username});
-
 
   @override
   Widget build(BuildContext context) {
@@ -52,7 +52,6 @@ class MainMenu extends StatelessWidget {
                     // ),
 
                     // const SizedBox(height: 50),
-
                     Text(
                       'Welcome, $username!',
                       textAlign: TextAlign.center,
@@ -68,6 +67,9 @@ class MainMenu extends StatelessWidget {
                       style: TextStyle(color: Colors.white70, fontSize: 14),
                     ),
 
+
+                    SizedBox(height: 24), 
+
                     _menuButton(
                       context,
                       text: "START DRIVING",
@@ -77,7 +79,8 @@ class MainMenu extends StatelessWidget {
                         Navigator.push(
                           context,
                           MaterialPageRoute(
-                            builder: (context) => GameScreen(username: username),
+                            builder: (context) =>
+                                GameScreen(username: username),
                           ),
                         );
                       },
@@ -93,20 +96,11 @@ class MainMenu extends StatelessWidget {
                       onPressed: () {
                         Navigator.push(
                           context,
-                          MaterialPageRoute(builder: (context) => const SimpleSlideshow(),
-                          )
+                          MaterialPageRoute(
+                            builder: (context) => const SimpleSlideshow(),
+                          ),
                         );
                       },
-                    ),
-
-                    const SizedBox(height: 15),
-
-                    _menuButton(
-                      context,
-                      text: "LOG IN",
-                      icon: Icons.menu_book,
-                      color: Colors.blue,
-                      onPressed: () {},
                     ),
 
                     const SizedBox(height: 15),
@@ -119,8 +113,9 @@ class MainMenu extends StatelessWidget {
                       onPressed: () {
                         Navigator.push(
                           context,
-                          MaterialPageRoute(builder: (context) => const ManualScreen(),
-                          )
+                          MaterialPageRoute(
+                            builder: (context) => const ManualScreen(),
+                          ),
                         );
                       },
                     ),
@@ -136,7 +131,8 @@ class MainMenu extends StatelessWidget {
                         Navigator.push(
                           context,
                           MaterialPageRoute(
-                            builder: (context) => ProgressScreen(username: username),
+                            builder: (context) =>
+                                ProgressScreen(username: username),
                           ),
                         );
                       },
@@ -149,7 +145,14 @@ class MainMenu extends StatelessWidget {
                       text: "SETTINGS",
                       icon: Icons.settings,
                       color: Colors.grey,
-                      onPressed: () {},
+                      onPressed: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => SettingsScreen(username: username),
+                          ),
+                        );
+                      },
                     ),
 
                     const SizedBox(height: 30),
