@@ -12,6 +12,7 @@ class RoadSignItem {
   final String penalties;
   final IconData icon;
   final Color badgeColor;
+  final bool isRuleEntry;
 
   const RoadSignItem({
     required this.signId,
@@ -23,6 +24,7 @@ class RoadSignItem {
     required this.penalties,
     required this.icon,
     required this.badgeColor,
+    this.isRuleEntry = false,
   });
 }
 
@@ -35,24 +37,31 @@ class ManualScreen extends StatefulWidget {
 
 class _ManualScreenState extends State<ManualScreen> {
   String _selectedCategory = 'All';
-  late Future<List<RoadSignItem>> _signsFuture;
+  late Future<List<RoadSignItem>> _manualFuture;
 
   static const List<String> _categories = [
     'All',
     'Regulatory',
     'Warning',
     'Road Markings',
+    'Rules & Fines',
   ];
 
   @override
   void initState() {
     super.initState();
-    _signsFuture = _loadSignsFromDb();
+    _manualFuture = _loadManualItemsFromDb();
   }
 
-  Future<List<RoadSignItem>> _loadSignsFromDb() async {
-    final rows = await DatabaseHelper.instance.getAllTrafficSignsWithRules();
-    return rows.map((row) {
+  Future<List<RoadSignItem>> _loadManualItemsFromDb() async {
+    final signRows = await DatabaseHelper.instance
+        .getAllTrafficSignsWithRules();
+    final ruleRows = await DatabaseHelper.instance.getAllLtoRules();
+
+    final List<RoadSignItem> items = [];
+
+    // 1. Traffic Signs & Road Markings (shown in All, Regulatory, Warning, Road Markings)
+    for (final row in signRows) {
       final String signId = (row['sign_id'] ?? '').toString();
       final String signCode = (row['sign_code'] ?? '').toString();
       final String category = (row['category'] ?? 'Regulatory').toString();
@@ -63,15 +72,46 @@ class _ManualScreenState extends State<ManualScreen> {
       final String penaltyText =
           '-$demerit demerit pts • ₱${fine.toStringAsFixed(0)} LTO fine';
 
-      return _buildSignItem(
-        signId: signId,
-        signCode: signCode,
-        category: category,
-        title: name,
-        penalties: penaltyText,
-        fallbackMeaning: (row['rule_description'] ?? '').toString(),
+      items.add(
+        _buildSignItem(
+          signId: signId,
+          signCode: signCode,
+          category: category,
+          title: name,
+          penalties: penaltyText,
+          fallbackMeaning: (row['rule_description'] ?? '').toString(),
+        ),
       );
-    }).toList();
+    }
+
+    // 2. LTO Rules & Fines (shown in the "Rules & Fines" tab)
+    for (final row in ruleRows) {
+      final String ruleId = (row['rule_id'] ?? '').toString();
+      final String title = (row['title'] ?? ruleId).toString();
+      final String description = (row['description'] ?? '').toString();
+      final String violationType = (row['violation_type'] ?? 'Traffic Rule')
+          .toString();
+      final int demerit = (row['demerit_penalty'] as num?)?.toInt() ?? 10;
+      final double fine = (row['fine_amount'] as num?)?.toDouble() ?? 1000.0;
+
+      items.add(
+        RoadSignItem(
+          signId: ruleId,
+          signCode: violationType,
+          category: 'Rules & Fines',
+          title: title,
+          meaning: description,
+          action: '',
+          penalties:
+              '-$demerit demerit pts • ₱${fine.toStringAsFixed(0)} LTO fine',
+          icon: Icons.gavel_rounded,
+          badgeColor: Colors.redAccent,
+          isRuleEntry: true,
+        ),
+      );
+    }
+
+    return items;
   }
 
   RoadSignItem _buildSignItem({
@@ -248,7 +288,7 @@ class _ManualScreenState extends State<ManualScreen> {
               const Padding(
                 padding: EdgeInsets.symmetric(horizontal: 20),
                 child: Text(
-                  'Learn road signs, pavement markings, proper driving actions, and LTO penalties.',
+                  'Learn road signs, pavement markings, proper driving actions, and LTO rules & fines.',
                   style: TextStyle(color: Colors.white70, fontSize: 13),
                 ),
               ),
@@ -269,6 +309,7 @@ class _ManualScreenState extends State<ManualScreen> {
                       onSelected: (_) {
                         setState(() => _selectedCategory = category);
                       },
+
                       selectedColor: Colors.blueAccent,
                       backgroundColor: Colors.white10,
                       labelStyle: TextStyle(
@@ -282,7 +323,7 @@ class _ManualScreenState extends State<ManualScreen> {
               const SizedBox(height: 12),
               Expanded(
                 child: FutureBuilder<List>(
-                  future: _signsFuture,
+                  future: _manualFuture,
                   builder: (context, snapshot) {
                     if (snapshot.connectionState == ConnectionState.waiting) {
                       return const Center(
@@ -291,7 +332,7 @@ class _ManualScreenState extends State<ManualScreen> {
                     }
                     final allItems = snapshot.data ?? [];
                     final filtered = _selectedCategory == 'All'
-                        ? allItems
+                        ? allItems.where((item) => !item.isRuleEntry).toList()
                         : allItems
                               .where(
                                 (item) => item.category == _selectedCategory,
@@ -338,7 +379,9 @@ class _ManualScreenState extends State<ManualScreen> {
                                       children: [
                                         Expanded(
                                           child: Text(
-                                            '${item.title} (${item.signCode})',
+                                            item.isRuleEntry
+                                                ? item.title
+                                                : '${item.title} (${item.signCode})',
                                             style: const TextStyle(
                                               color: Colors.white,
                                               fontSize: 16,
@@ -358,7 +401,9 @@ class _ManualScreenState extends State<ManualScreen> {
                                             ),
                                           ),
                                           child: Text(
-                                            item.category,
+                                            item.isRuleEntry
+                                                ? item.signCode
+                                                : item.category,
                                             style: const TextStyle(
                                               color: Colors.white70,
                                               fontSize: 11,
@@ -369,21 +414,26 @@ class _ManualScreenState extends State<ManualScreen> {
                                     ),
                                     const SizedBox(height: 6),
                                     Text(
-                                      'What it is: ${item.meaning}',
+                                      item.isRuleEntry
+                                          ? 'Violation: ${item.meaning}'
+                                          : 'What it is: ${item.meaning}',
                                       style: const TextStyle(
                                         color: Colors.white70,
                                         fontSize: 13,
                                       ),
                                     ),
-                                    const SizedBox(height: 6),
-                                    Text(
-                                      'What to do: ${item.action}',
-                                      style: const TextStyle(
-                                        color: Colors.lightGreenAccent,
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w500,
+                                    if (!item.isRuleEntry &&
+                                        item.action.isNotEmpty) ...[
+                                      const SizedBox(height: 6),
+                                      Text(
+                                        'What to do: ${item.action}',
+                                        style: const TextStyle(
+                                          color: Colors.lightGreenAccent,
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w500,
+                                        ),
                                       ),
-                                    ),
+                                    ],
                                     const SizedBox(height: 6),
                                     Text(
                                       'Penalties: ${item.penalties}',

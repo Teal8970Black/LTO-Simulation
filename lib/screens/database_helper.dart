@@ -455,6 +455,32 @@ ORDER BY ts.rowid ASC
     return rows.map((r) => Map<String, dynamic>.from(r)).toList();
   }
 
+  
+    /// Fetches all LTO rules, fines, and demerit penalties from `lto_rules`
+  Future<List<Map<String, dynamic>>> getAllLtoRules() async {
+    if (kIsWeb) {
+      return ViolationCatalog.byId.values.map((def) {
+        return {
+          'rule_id': def.id,
+          'code_name': 'LTO-${def.id.toUpperCase()}',
+          'title': def.title,
+          'description': def.description,
+          'fine_amount': def.deduction * 100.0,
+          'demerit_penalty': def.deduction,
+          'violation_type': def.component,
+        };
+      }).toList();
+    }
+
+    final db = await _database;
+    final rows = await db.query(
+      'lto_rules',
+      orderBy: 'rowid ASC',
+    );
+    return rows.map((r) => Map<String, dynamic>.from(r)).toList();
+  }
+
+
   /// Maps a violation rule_id to its corresponding sign_id (nullable for road markings)
   String? _mapRuleToSignId(String ruleId) {
     switch (ruleId) {
