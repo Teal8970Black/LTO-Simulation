@@ -28,7 +28,7 @@ class DatabaseHelper {
       _db = await factory.openDatabase(
         path,
         options: OpenDatabaseOptions(
-          version: 3,
+          version: 4,
           onCreate: _onCreate,
           onUpgrade: _onUpgrade,
         ),
@@ -37,7 +37,7 @@ class DatabaseHelper {
       final path = join(await getDatabasesPath(), 'lto_app.db');
       _db = await openDatabase(
         path,
-        version: 3,
+        version: 4,
         onCreate: _onCreate,
         onUpgrade: _onUpgrade,
       );
@@ -96,14 +96,13 @@ class DatabaseHelper {
       )
     ''');
 
-    // 5. USER_PROGRESS (ERD)
+    // 5. USER_PROGRESS (ERD - is_unlocked removed)
     await db.execute('''
       CREATE TABLE user_progress (
         progress_id INTEGER PRIMARY KEY AUTOINCREMENT,
         user_id INTEGER NOT NULL,
         scenario_id TEXT NOT NULL,
         high_score INTEGER NOT NULL DEFAULT 0,
-        is_unlocked INTEGER NOT NULL DEFAULT 1,
         FOREIGN KEY (user_id) REFERENCES users(user_id),
         FOREIGN KEY (scenario_id) REFERENCES scenarios(scenario_id)
       )
@@ -126,10 +125,10 @@ class DatabaseHelper {
       )
     ''');
 
-    // Exam attempts summary table (used by ProgressScreen)
+    // Exam attempts summary table
     await _createExamResultsTable(db);
 
-    // Seed lookup tables (scenarios, lto_rules, lto_traffic_signs)
+    // Seed lookup tables
     await _seedReferenceData(db);
   }
 
@@ -138,7 +137,6 @@ class DatabaseHelper {
       await _createExamResultsTable(db);
     }
     if (oldVersion < 3) {
-      // Recreate users table with full ERD columns while migrating existing rows
       await db.execute('ALTER TABLE users RENAME TO users_old');
       await db.execute('''
         CREATE TABLE users (
@@ -197,7 +195,6 @@ class DatabaseHelper {
           user_id INTEGER NOT NULL,
           scenario_id TEXT NOT NULL,
           high_score INTEGER NOT NULL DEFAULT 0,
-          is_unlocked INTEGER NOT NULL DEFAULT 1,
           FOREIGN KEY (user_id) REFERENCES users(user_id),
           FOREIGN KEY (scenario_id) REFERENCES scenarios(scenario_id)
         )
@@ -218,9 +215,26 @@ class DatabaseHelper {
           FOREIGN KEY (sign_id) REFERENCES lto_traffic_signs(sign_id)
         )
       ''');
-
-      await _seedReferenceData(db);
     }
+    if (oldVersion < 4) {
+      // Recreate user_progress without is_unlocked
+      await db.execute('DROP TABLE IF EXISTS user_progress');
+      await db.execute('''
+        CREATE TABLE user_progress (
+          progress_id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL,
+          scenario_id TEXT NOT NULL,
+          high_score INTEGER NOT NULL DEFAULT 0,
+          FOREIGN KEY (user_id) REFERENCES users(user_id),
+          FOREIGN KEY (scenario_id) REFERENCES scenarios(scenario_id)
+        )
+      ''');
+
+      // Refresh lto_traffic_signs with updated categories & road markings
+      await db.execute('DELETE FROM lto_traffic_signs');
+    }
+
+    await _seedReferenceData(db);
   }
 
   Future<void> _createExamResultsTable(Database db) async {
@@ -236,45 +250,142 @@ class DatabaseHelper {
     ''');
   }
 
-  Future<void> _seedReferenceData(Database db) async {
+  static const List<Map<String, dynamic>> _defaultTrafficSigns = [
+    {
+      'sign_id': 'sign_stop',
+      'sign_code': 'R1-1',
+      'category': 'Regulatory',
+      'name': 'Stop Sign',
+      'asset_path': 'lib/coponents/stop_sign.dart',
+      'associated_rule_id': 'disregarded_stop_sign',
+    },
+    {
+      'sign_id': 'sign_speed_limit',
+      'sign_code': 'R4-1',
+      'category': 'Regulatory',
+      'name': 'Speed Limit Sign (80 km/h)',
+      'asset_path': 'lib/coponents/speed_limit_sign.dart',
+      'associated_rule_id': 'overspeeding',
+    },
+    {
+      'sign_id': 'sign_one_way',
+      'sign_code': 'R2-1',
+      'category': 'Regulatory',
+      'name': 'One-Way Sign',
+      'asset_path': 'lib/coponents/one_way.dart',
+      'associated_rule_id': 'wrong_way_sign',
+    },
+    {
+      'sign_id': 'sign_no_u_turn',
+      'sign_code': 'R3-13',
+      'category': 'Regulatory',
+      'name': 'No U-Turn Sign',
+      'asset_path': 'lib/coponents/no_u_turn.dart',
+      'associated_rule_id': 'illegal_u_turn',
+    },
+    {
+      'sign_id': 'sign_traffic_light',
+      'sign_code': 'S1',
+      'category': 'Regulatory',
+      'name': 'Traffic Control Light',
+      'asset_path': 'lib/coponents/traffic_light.dart',
+      'associated_rule_id': 'beat_red_light',
+    },
+    {
+      'sign_id': 'sign_school_zone',
+      'sign_code': 'W6-2',
+      'category': 'Warning',
+      'name': 'School Zone Ahead (20 km/h)',
+      'asset_path': 'lib/coponents/school_zone.dart',
+      'associated_rule_id': 'overspeeding',
+    },
+    {
+      'sign_id': 'sign_pedestrian_crossing',
+      'sign_code': 'W6-1',
+      'category': 'Warning',
+      'name': 'Pedestrian Crossing Ahead',
+      'asset_path': 'lib/coponents/pedestrian_crossing.dart',
+      'associated_rule_id': 'failed_to_yield_crosswalk',
+    },
+    {
+      'sign_id': 'marking_double_yellow',
+      'sign_code': 'M1-1',
+      'category': 'Road Markings',
+      'name': 'Solid Double Yellow Line',
+      'asset_path': 'assets/tiles/tileset.png',
+      'associated_rule_id': 'crossed_solid_yellow_line',
+    },
+    {
+      'sign_id': 'marking_solid_white',
+      'sign_code': 'M2-1',
+      'category': 'Road Markings',
+      'name': 'Solid White Lane Line',
+      'asset_path': 'assets/tiles/tileset.png',
+      'associated_rule_id': 'illegal_solid_white_lane_change',
+    },
+  ];
+  Future _seedReferenceData(Database db) async {
     final batch = db.batch();
-
     // Seed SCENARIOS
     const scenarios = [
       {
         'scenario_id': 'zone_intersection',
-        'name': 'Signalized Intersection & Yellow Box',
-        'difficulty': 'Medium',
-        'base_passing_scr': 80,
-      },
-      {
-        'scenario_id': 'zone_school_pedestrian',
-        'name': 'School Zone & Pedestrian Crossing',
-        'difficulty': 'Easy',
-        'base_passing_scr': 80,
-      },
-      {
-        'scenario_id': 'zone_rotunda',
-        'name': 'Rotunda Navigation',
+        'name': 'Navigating Your First Busy Intersection',
         'difficulty': 'Medium',
         'base_passing_scr': 80,
       },
       {
         'scenario_id': 'zone_expressway',
-        'name': 'Expressway Driving',
+        'name': 'Merging onto an Expressway',
         'difficulty': 'Hard',
         'base_passing_scr': 80,
       },
       {
-        'scenario_id': 'zone_multilane',
-        'name': 'Multi-Lane Avenue Discipline',
+        'scenario_id': 'zone_overtaking',
+        'name': 'Overtaking Safely on a Two-Lane Provincial Road',
+        'difficulty': 'Medium',
+        'base_passing_scr': 80,
+      },
+      {
+        'scenario_id': 'zone_rotunda',
+        'name': 'Approaching a Rotunda (Roundabout)',
+        'difficulty': 'Medium',
+        'base_passing_scr': 80,
+      },
+      {
+        'scenario_id': 'zone_school_pedestrian',
+        'name': 'Driving Through a School & Pedestrian Zone',
+        'difficulty': 'Easy',
+        'base_passing_scr': 80,
+      },
+      {
+        'scenario_id': 'zone_roadworks',
+        'name': 'Navigating Road Construction (Roadworks)',
         'difficulty': 'Medium',
         'base_passing_scr': 80,
       },
       {
         'scenario_id': 'zone_parking',
-        'name': 'No Parking & Junction Clearance',
+        'name': 'Finding a Legal Place to Park or Drop Off',
         'difficulty': 'Easy',
+        'base_passing_scr': 80,
+      },
+      {
+        'scenario_id': 'zone_multilane',
+        'name': 'Sharing Multi-Lane City Avenues',
+        'difficulty': 'Medium',
+        'base_passing_scr': 80,
+      },
+      {
+        'scenario_id': 'zone_narrow_bridge',
+        'name': 'Crossing Narrow Bridges & Two-Way Transitions',
+        'difficulty': 'Medium',
+        'base_passing_scr': 80,
+      },
+      {
+        'scenario_id': 'zone_railroad',
+        'name': 'Approaching a Railroad Crossing',
+        'difficulty': 'Hard',
         'base_passing_scr': 80,
       },
       {
@@ -284,11 +395,9 @@ class DatabaseHelper {
         'base_passing_scr': 80,
       },
     ];
-
     for (final s in scenarios) {
       batch.insert('scenarios', s, conflictAlgorithm: ConflictAlgorithm.ignore);
     }
-
     // Seed LTO_RULES from ViolationCatalog
     for (final def in ViolationCatalog.byId.values) {
       batch.insert('lto_rules', {
@@ -301,67 +410,8 @@ class DatabaseHelper {
         'violation_type': def.component,
       }, conflictAlgorithm: ConflictAlgorithm.ignore);
     }
-
     // Seed LTO_TRAFFIC_SIGNS
-    const signs = [
-      {
-        'sign_id': 'sign_traffic_light',
-        'sign_code': 'S1',
-        'category': 'Traffic Signal',
-        'name': 'Traffic Control Light',
-        'asset_path': 'lib/coponents/traffic_light.dart',
-        'associated_rule_id': 'beat_red_light',
-      },
-      {
-        'sign_id': 'sign_stop',
-        'sign_code': 'R1-1',
-        'category': 'Regulatory / Priority',
-        'name': 'Stop Sign',
-        'asset_path': 'lib/coponents/stop_sign.dart',
-        'associated_rule_id': 'disregarded_stop_sign',
-      },
-      {
-        'sign_id': 'sign_speed_limit',
-        'sign_code': 'R4-1',
-        'category': 'Regulatory / Speed',
-        'name': 'Speed Limit Sign',
-        'asset_path': 'lib/coponents/speed_limit_sign.dart',
-        'associated_rule_id': 'overspeeding',
-      },
-      {
-        'sign_id': 'sign_one_way',
-        'sign_code': 'R2-1',
-        'category': 'Regulatory / Direction',
-        'name': 'One-Way Sign',
-        'asset_path': 'lib/coponents/one_way.dart',
-        'associated_rule_id': 'wrong_way_sign',
-      },
-      {
-        'sign_id': 'sign_no_u_turn',
-        'sign_code': 'R3-13',
-        'category': 'Prohibitory',
-        'name': 'No U-Turn Sign',
-        'asset_path': 'lib/coponents/no_u_turn.dart',
-        'associated_rule_id': 'illegal_u_turn',
-      },
-      {
-        'sign_id': 'sign_school_zone',
-        'sign_code': 'W6-2',
-        'category': 'Warning',
-        'name': 'School Zone Sign',
-        'asset_path': 'lib/coponents/school_zone.dart',
-        'associated_rule_id': 'overspeeding',
-      },
-      {
-        'sign_id': 'sign_pedestrian_crossing',
-        'sign_code': 'W6-1',
-        'category': 'Warning',
-        'name': 'Pedestrian Crossing Sign',
-        'asset_path': 'lib/coponents/pedestrian_crossing.dart',
-        'associated_rule_id': 'failed_to_yield_crosswalk',
-      },
-    ];
-    for (final sign in signs) {
+    for (final sign in _defaultTrafficSigns) {
       batch.insert(
         'lto_traffic_signs',
         sign,
@@ -369,6 +419,40 @@ class DatabaseHelper {
       );
     }
     await batch.commit(noResult: true);
+  }
+
+  /// Fetches all LTO traffic signs joined with their associated rule & penalty
+  Future<List<Map<String, dynamic>>> getAllTrafficSignsWithRules() async {
+    if (kIsWeb) {
+      return _defaultTrafficSigns.map((s) {
+        final def = ViolationCatalog.byId[s['associated_rule_id']];
+        return {
+          ...s,
+          'rule_title': def?.title ?? '',
+          'rule_description': def?.description ?? '',
+          'fine_amount': (def?.deduction ?? 10) * 100.0,
+          'demerit_penalty': def?.deduction ?? 10,
+        };
+      }).toList();
+    }
+    final db = await _database;
+    final rows = await db.rawQuery('''
+SELECT
+ts.sign_id,
+ts.sign_code,
+ts.category,
+ts.name,
+ts.asset_path,
+ts.associated_rule_id,
+COALESCE(r.title, '') AS rule_title,
+COALESCE(r.description, '') AS rule_description,
+COALESCE(r.fine_amount, 1000.0) AS fine_amount,
+COALESCE(r.demerit_penalty, 10) AS demerit_penalty
+FROM lto_traffic_signs ts
+LEFT JOIN lto_rules r ON ts.associated_rule_id = r.rule_id
+ORDER BY ts.rowid ASC
+''');
+    return rows.map((r) => Map<String, dynamic>.from(r)).toList();
   }
 
   /// Maps a violation rule_id to its corresponding sign_id (nullable for road markings)
@@ -386,6 +470,10 @@ class DatabaseHelper {
         return 'sign_no_u_turn';
       case 'failed_to_yield_crosswalk':
         return 'sign_pedestrian_crossing';
+      case 'crossed_solid_yellow_line':
+        return 'marking_double_yellow';
+      case 'illegal_solid_white_lane_change':
+        return 'marking_solid_white';
       default:
         return null;
     }
@@ -394,7 +482,7 @@ class DatabaseHelper {
   // =========================================================================
   // AUTH METHODS (Users)
   // =========================================================================
-  Future<List> _readWebUsers() async {
+  Future _readWebUsers() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_webKey);
     if (raw == null || raw.isEmpty) return [];
@@ -514,10 +602,9 @@ class DatabaseHelper {
     if (rows.isEmpty) return null;
     return rows.first['user_id'] as int?;
   }
-    /// Fetches full user profile details by [username]
+
   Future<Map<String, dynamic>?> getUserByUsername(String username) async {
     final target = username.trim().toLowerCase();
-
     if (kIsWeb) {
       final users = await _readWebUsers();
       for (final u in users) {
@@ -528,7 +615,6 @@ class DatabaseHelper {
       }
       return null;
     }
-
     final db = await _database;
     final rows = await db.query(
       'users',
@@ -540,10 +626,8 @@ class DatabaseHelper {
     return Map<String, dynamic>.from(rows.first);
   }
 
-  /// Updates the user's LTO license target (e.g. Non-Professional, Professional)
-  Future<void> updateLicenseTarget(String username, String newTarget) async {
+  Future updateLicenseTarget(String username, String newTarget) async {
     final target = username.trim().toLowerCase();
-
     if (kIsWeb) {
       final prefs = await SharedPreferences.getInstance();
       final users = await _readWebUsers();
@@ -556,7 +640,6 @@ class DatabaseHelper {
       await prefs.setString(_webKey, jsonEncode(users));
       return;
     }
-
     final db = await _database;
     await db.update(
       'users',
@@ -566,22 +649,20 @@ class DatabaseHelper {
     );
   }
 
-  /// Verifies [oldPassword] and updates to [newPassword]. Returns true on success.
-  Future<bool> changePassword({
+  Future changePassword({
     required String username,
     required String oldPassword,
     required String newPassword,
   }) async {
     final target = username.trim().toLowerCase();
-
     if (kIsWeb) {
       final prefs = await SharedPreferences.getInstance();
       final users = await _readWebUsers();
       for (final u in users) {
         if (u is Map &&
             (u['username'] ?? '').toString().trim().toLowerCase() == target) {
-          final current =
-              (u['password_hash'] ?? u['password'] ?? '').toString();
+          final current = (u['password_hash'] ?? u['password'] ?? '')
+              .toString();
           if (current != oldPassword) return false;
           u['password_hash'] = newPassword;
           await prefs.setString(_webKey, jsonEncode(users));
@@ -590,7 +671,6 @@ class DatabaseHelper {
       }
       return false;
     }
-
     final db = await _database;
     final rows = await db.query(
       'users',
@@ -599,7 +679,6 @@ class DatabaseHelper {
       limit: 1,
     );
     if (rows.isEmpty) return false;
-
     await db.update(
       'users',
       {'password_hash': newPassword},
@@ -608,7 +687,6 @@ class DatabaseHelper {
     );
     return true;
   }
-
 
   // =========================================================================
   // EXAM PROGRESS, USER_PROGRESS & VIOLATION_LOGS METHODS
@@ -635,17 +713,14 @@ class DatabaseHelper {
     return [];
   }
 
-  /// Saves a completed exam attempt, logs deduplicated per-task violations into
-  /// violation_logs, and updates user_progress + users.demerit_points.
-  Future<int> saveExamResult({
+  Future saveExamResult({
     required String username,
     required int score,
     required bool passed,
-    required List<String> violations,
-    Map<String, List<ViolationRecord>> violationsByTask = const {},
+    required List violations,
+    Map<String, List> violationsByTask = const {},
     Map<String, int> scenarioScores = const {},
   }) async {
-
     final cleanUser = username.trim();
     final String violationsJson = jsonEncode(violations);
     final String nowIso = DateTime.now().toIso8601String();
@@ -663,7 +738,6 @@ class DatabaseHelper {
         'played_at': nowIso,
       });
       await prefs.setString(_webScoresKey, jsonEncode(allScores));
-      // Save deduplicated per-task violations to violation_logs
       final logs = await _readWebViolationLogs();
       int nextLogId = logs.length + 1;
       int totalDemeritAdded = 0;
@@ -683,7 +757,6 @@ class DatabaseHelper {
         }
       }
       await prefs.setString(_webViolationLogsKey, jsonEncode(logs));
-      // Update user demerit_points on web
       if (totalDemeritAdded > 0) {
         final users = await _readWebUsers();
         for (final u in users) {
@@ -696,7 +769,6 @@ class DatabaseHelper {
         }
         await prefs.setString(_webKey, jsonEncode(users));
       }
-      // Update user_progress high scores on web
       final rawProgress = prefs.getString(_webUserProgressKey);
       final List<Map<String, dynamic>> progressList =
           (rawProgress != null && rawProgress.isNotEmpty)
@@ -720,7 +792,6 @@ class DatabaseHelper {
             'user_id': userId,
             'scenario_id': entry.key,
             'high_score': entry.value,
-            'is_unlocked': 1,
           });
         }
       }
@@ -736,7 +807,6 @@ class DatabaseHelper {
       'played_at': nowIso,
     });
     int totalDemeritAdded = 0;
-    // Insert deduplicated per-task violations into violation_logs
     for (final entry in violationsByTask.entries) {
       final String scenarioId = entry.key;
       for (final ViolationRecord v in entry.value) {
@@ -751,14 +821,12 @@ class DatabaseHelper {
         });
       }
     }
-    // Update user's cumulative demerit_points
     if (userId > 0 && totalDemeritAdded > 0) {
       await db.rawUpdate(
         'UPDATE users SET demerit_points = demerit_points + ? WHERE user_id = ?',
         [totalDemeritAdded, userId],
       );
     }
-    // Upsert user_progress per scenario
     if (userId > 0) {
       for (final entry in scenarioScores.entries) {
         final existing = await db.query(
@@ -772,7 +840,6 @@ class DatabaseHelper {
             'user_id': userId,
             'scenario_id': entry.key,
             'high_score': entry.value,
-            'is_unlocked': 1,
           });
         } else {
           final prevHigh = (existing.first['high_score'] ?? 0) as int;
@@ -790,7 +857,6 @@ class DatabaseHelper {
     return attemptId;
   }
 
-  /// Fetches all saved exam attempts for [username], newest first
   Future<List<Map<String, dynamic>>> getExamResultsForUser(
     String username,
   ) async {
@@ -821,8 +887,6 @@ class DatabaseHelper {
     return rows.map((r) => Map<String, dynamic>.from(r)).toList();
   }
 
-  /// Fetches joined violation_logs + scenarios + lto_rules + lto_traffic_signs
-  /// for a specific exam attempt (used by ProgressScreen).
   Future<List<Map<String, dynamic>>> getViolationLogsForAttempt(
     int attemptId,
   ) async {
