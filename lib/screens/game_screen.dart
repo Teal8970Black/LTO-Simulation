@@ -35,15 +35,13 @@ class _GameScreenState extends State<GameScreen> {
     final int finalScore = manager.finalAverageScore.round();
     final bool passed = manager.isExamPassed;
 
-    // Deduplicated overall violation messages for quick summary display
-    final List<String> violationMessages =
-        scoring.uniqueOverallViolations.map((v) => v.message).toList();
+    final List<String> violationMessages = scoring.uniqueOverallViolations
+        .map((v) => v.message)
+        .toList();
 
-    // Per-task deduplicated violation records for violation_logs
     final Map<String, List<ViolationRecord>> violationsByTask =
         scoring.uniqueViolationsByTask;
 
-    // Per-scenario scores for user_progress
     final Map<String, int> scenarioScores = {
       for (final q in manager.activeQuests)
         if (q.recordedScore != null) q.scenario.id: q.recordedScore!,
@@ -61,140 +59,341 @@ class _GameScreenState extends State<GameScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final screenW = MediaQuery.sizeOf(context).width;
+    final bool isCompactPhone = screenW < 850;
+
     return Scaffold(
-      body: GameWidget<Pseudo3DTiledSimulator>(
-        game: _game,
-        overlayBuilderMap: {
-          'ExamResultOverlay': (context, game) {
-            // Automatically save the completed exam attempt once
-            _saveExamAttempt(game);
+      body: Stack(
+        children: [
+          GameWidget<Pseudo3DTiledSimulator>(
+            game: _game,
+            overlayBuilderMap: {
+              'ExamResultOverlay': (context, game) {
+                _saveExamAttempt(game);
 
-            final ScenarioManager manager = game.drivingSim.scenarioManager;
-            final bool passed = manager.isExamPassed;
-            final String avgText = manager.finalAverageScore.toStringAsFixed(1);
+                final ScenarioManager manager = game.drivingSim.scenarioManager;
+                final bool passed = manager.isExamPassed;
+                final String avgText = manager.finalAverageScore
+                    .toStringAsFixed(1);
 
-            return Container(
-              color: Colors.black.withValues(alpha: 0.78),
-              child: Center(
-                child: Container(
-                  width: 440,
-                  padding: const EdgeInsets.all(24),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF1E1E2C),
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(
-                      color: passed ? Colors.greenAccent : Colors.redAccent,
-                      width: 2.5,
+                return Container(
+                  color: Colors.black.withValues(alpha: 0.78),
+                  child: Center(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(16),
+                      child: Container(
+                        width: isCompactPhone ? 390 : 440,
+                        padding: const EdgeInsets.all(20),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF1E1E2C),
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(
+                            color: passed
+                                ? Colors.greenAccent
+                                : Colors.redAccent,
+                            width: 2.5,
+                          ),
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              passed
+                                  ? Icons.verified_rounded
+                                  : Icons.cancel_rounded,
+                              size: 48,
+                              color: passed
+                                  ? Colors.greenAccent
+                                  : Colors.redAccent,
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              passed
+                                  ? 'CONGRATULATIONS! PASSED'
+                                  : 'EXAM FAILED',
+                              style: TextStyle(
+                                color: passed
+                                    ? Colors.greenAccent
+                                    : Colors.redAccent,
+                                fontSize: 20,
+                                fontWeight: FontWeight.w900,
+                                letterSpacing: 1.0,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'Final Average Score: $avgText / 100',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            ...manager.activeQuests.map((q) {
+                              final int s = q.recordedScore ?? 0;
+                              return Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 3,
+                                ),
+                                child: Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        q.scenario.title,
+                                        style: const TextStyle(
+                                          color: Colors.white70,
+                                          fontSize: 12.5,
+                                        ),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Text(
+                                      (s <= 60 || q.isFailed)
+                                          ? '$s (Failed)'
+                                          : '$s',
+                                      style: TextStyle(
+                                        color: s >= 80
+                                            ? Colors.greenAccent
+                                            : (s >= 60
+                                                  ? Colors.amberAccent
+                                                  : Colors.redAccent),
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            }),
+                            const SizedBox(height: 16),
+                            if (passed)
+                              SizedBox(
+                                width: double.infinity,
+                                child: ElevatedButton(
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: Colors.greenAccent,
+                                    foregroundColor: Colors.black,
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 12,
+                                    ),
+                                  ),
+                                  onPressed: () {
+                                    Navigator.of(context).pop();
+                                  },
+                                  child: const Text(
+                                    'BACK TO MAIN MENU',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w900,
+                                    ),
+                                  ),
+                                ),
+                              )
+                            else
+                              SizedBox(
+                                width: double.infinity,
+                                child: ElevatedButton.icon(
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: Colors.redAccent,
+                                    foregroundColor: Colors.white,
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 12,
+                                    ),
+                                  ),
+                                  onPressed: () {
+                                    _hasSavedCurrentResult = false;
+                                    game.resetExam();
+                                  },
+                                  icon: const Icon(Icons.refresh_rounded),
+                                  label: const Text(
+                                    'REPEAT EXAM (NEW QUESTS)',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w900,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
                     ),
                   ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
+                );
+              },
+            },
+          ),
+
+          // On-Screen Mobile Driving Controls
+          _buildTouchControls(isCompactPhone),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTouchControls(bool isCompactPhone) {
+    final double btnSize = isCompactPhone ? 68.0 : 78.0;
+    final double gearBtnH = isCompactPhone ? 40.0 : 46.0;
+
+    return Positioned.fill(
+      child: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              // LEFT SIDE: BRAKE & GAS
+              Row(
+                children: [
+                  _holdButton(
+                    width: btnSize,
+                    height: btnSize,
+                    label: 'BRAKE',
+                    icon: Icons.south_rounded,
+                    color: Colors.redAccent,
+                    onChanged: (pressed) {
+                      _game.drivingSim.playerCar.touchBrake = pressed;
+                    },
+                  ),
+                  const SizedBox(width: 12),
+                  _holdButton(
+                    width: btnSize,
+                    height: btnSize,
+                    label: 'GAS',
+                    icon: Icons.north_rounded,
+                    color: Colors.greenAccent,
+                    onChanged: (pressed) {
+                      _game.drivingSim.playerCar.touchGas = pressed;
+                    },
+                  ),
+                ],
+              ),
+              // RIGHT SIDE: GEAR SHIFT UP & DOWN on top, LEFT & RIGHT below
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Row(
                     children: [
-                      Icon(
-                        passed ? Icons.verified_rounded : Icons.cancel_rounded,
-                        size: 56,
-                        color: passed ? Colors.greenAccent : Colors.redAccent,
+                      _tapButton(
+                        width: btnSize,
+                        height: gearBtnH,
+                        label: 'GEAR ▼',
+                        color: Colors.amber,
+                        onTap: () => _game.drivingSim.playerCar.shiftGearDown(),
                       ),
-                      const SizedBox(height: 10),
-                      Text(
-                        passed ? 'CONGRATULATIONS! PASSED' : 'EXAM FAILED',
-                        style: TextStyle(
-                          color: passed ? Colors.greenAccent : Colors.redAccent,
-                          fontSize: 22,
-                          fontWeight: FontWeight.w900,
-                          letterSpacing: 1.0,
-                        ),
+                      const SizedBox(width: 12),
+                      _tapButton(
+                        width: btnSize,
+                        height: gearBtnH,
+                        label: 'GEAR ▲',
+                        color: Colors.lightBlueAccent,
+                        onTap: () => _game.drivingSim.playerCar.shiftGearUp(),
                       ),
-                      const SizedBox(height: 6),
-                      Text(
-                        'Final Average Score: $avgText / 100',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      // Breakdown of all 4 scenario scores
-                      ...manager.activeQuests.map((q) {
-                        final int s = q.recordedScore ?? 0;
-                        return Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 4),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  q.scenario.title,
-                                  style: const TextStyle(
-                                    color: Colors.white70,
-                                    fontSize: 13,
-                                  ),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Text(
-                                (s <= 60 || q.isFailed) ? '$s (Failed)' : '$s',
-                                style: TextStyle(
-                                  color: s >= 80
-                                      ? Colors.greenAccent
-                                      : (s >= 60
-                                            ? Colors.amberAccent
-                                            : Colors.redAccent),
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      }),
-                      const SizedBox(height: 22),
-                      if (passed)
-                        SizedBox(
-                          width: double.infinity,
-                          child: ElevatedButton(
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: Colors.greenAccent,
-                              foregroundColor: Colors.black,
-                              padding: const EdgeInsets.symmetric(vertical: 14),
-                            ),
-                            onPressed: () {
-                              Navigator.of(context).pop();
-                            },
-                            child: const Text(
-                              'BACK TO MAIN MENU',
-                              style: TextStyle(fontWeight: FontWeight.w900),
-                            ),
-                          ),
-                        )
-                      else
-                        SizedBox(
-                          width: double.infinity,
-                          child: ElevatedButton.icon(
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: Colors.redAccent,
-                              foregroundColor: Colors.white,
-                              padding: const EdgeInsets.symmetric(vertical: 14),
-                            ),
-                            onPressed: () {
-                              _hasSavedCurrentResult = false;
-                              game.resetExam();
-                            },
-                            icon: const Icon(Icons.refresh_rounded),
-                            label: const Text(
-                              'REPEAT EXAM (NEW QUESTS)',
-                              style: TextStyle(fontWeight: FontWeight.w900),
-                            ),
-                          ),
-                        ),
                     ],
                   ),
-                ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      _holdButton(
+                        width: btnSize,
+                        height: btnSize,
+                        label: 'LEFT',
+                        icon: Icons.turn_left_rounded,
+                        color: Colors.white,
+                        onChanged: (pressed) {
+                          _game.drivingSim.playerCar.touchLeft = pressed;
+                        },
+                      ),
+                      const SizedBox(width: 12),
+                      _holdButton(
+                        width: btnSize,
+                        height: btnSize,
+                        label: 'RIGHT',
+                        icon: Icons.turn_right_rounded,
+                        color: Colors.white,
+                        onChanged: (pressed) {
+                          _game.drivingSim.playerCar.touchRight = pressed;
+                        },
+                      ),
+                    ],
+                  ),
+                ],
               ),
-            );
-          },
-        },
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _holdButton({
+    required double width,
+    required double height,
+    required String label,
+    required IconData icon,
+    required Color color,
+    required ValueChanged<bool> onChanged,
+  }) {
+    return Listener(
+      onPointerDown: (_) => onChanged(true),
+      onPointerUp: (_) => onChanged(false),
+      onPointerCancel: (_) => onChanged(false),
+      child: Container(
+        width: width,
+        height: height,
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.55),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: color.withValues(alpha: 0.8), width: 2),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, color: color, size: 28),
+            const SizedBox(height: 2),
+            Text(
+              label,
+              style: TextStyle(
+                color: color,
+                fontSize: 10.5,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _tapButton({
+    required double width,
+    required double height,
+    required String label,
+    required Color color,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: width,
+        height: height,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.6),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: color.withValues(alpha: 0.8), width: 1.5),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: color,
+            fontSize: 11,
+            fontWeight: FontWeight.w900,
+          ),
+        ),
       ),
     );
   }

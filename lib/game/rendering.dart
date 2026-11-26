@@ -274,9 +274,16 @@ class GameRenderer {
       screenHeight: height,
       isOffRoad: isOffRoad,
     );
+
+    final double hudScale = (width / 1100.0).clamp(0.62, 1.0);
+
+    canvas.save();
+    canvas.scale(hudScale, hudScale);
     drawHUD(canvas, playerCar: playerCar, isOffRoad: isOffRoad);
-    scoringSystem.renderHUD(canvas, width);
-    scenarioManager.renderTaskPanel(canvas, width);
+    scoringSystem.renderHUD(canvas, width / hudScale);
+    scenarioManager.renderTaskPanel(canvas, width / hudScale);
+    canvas.restore();
+
     drawMiniMap(
       canvas,
       width: width,
@@ -284,8 +291,10 @@ class GameRenderer {
       mapCols: mapCols,
       mapRows: mapRows,
       tileSize: tileSize,
+      hudScale: hudScale,
     );
   }
+
 
   void drawSky(Canvas canvas, double width, double height) {
     final skyPaint = Paint()..color = const Color(0xFF65B8FF);
@@ -714,12 +723,15 @@ class GameRenderer {
     required int mapCols,
     required int mapRows,
     required double tileSize,
+    double hudScale = 1.0,
   }) {
-    final double left = width - miniMapSize - 24;
-    const double top = 24;
+    final double mapDim = miniMapSize * hudScale;
+    final double margin = 16.0 * hudScale;
+    final double left = width - mapDim - margin;
+    final double top = margin;
     canvas.drawRRect(
       RRect.fromRectAndRadius(
-        Rect.fromLTWH(left - 4, top - 4, miniMapSize + 8, miniMapSize + 8),
+        Rect.fromLTWH(left - 4, top - 4, mapDim + 8, mapDim + 8),
         const Radius.circular(10),
       ),
       Paint()..color = Colors.black.withValues(alpha: 0.7),
@@ -727,15 +739,16 @@ class GameRenderer {
     if (_miniMapPicture != null) {
       canvas.save();
       canvas.translate(left, top);
+      canvas.scale(hudScale, hudScale);
       canvas.drawPicture(_miniMapPicture!);
       canvas.restore();
     }
-    final double px = left + (playerCar.x / (mapCols * tileSize)) * miniMapSize;
-    final double py = top + (playerCar.y / (mapRows * tileSize)) * miniMapSize;
-    canvas.drawCircle(Offset(px, py), 4.0, Paint()..color = Colors.redAccent);
+    final double px = left + (playerCar.x / (mapCols * tileSize)) * mapDim;
+    final double py = top + (playerCar.y / (mapRows * tileSize)) * mapDim;
+    canvas.drawCircle(Offset(px, py), 3.5, Paint()..color = Colors.redAccent);
     canvas.drawLine(
       Offset(px, py),
-      Offset(px + cos(playerCar.angle) * 10, py + sin(playerCar.angle) * 10),
+      Offset(px + cos(playerCar.angle) * 9, py + sin(playerCar.angle) * 9),
       Paint()
         ..color = Colors.yellowAccent
         ..strokeWidth = 2,

@@ -1,7 +1,6 @@
 import 'dart:math';
 import 'dart:ui' as ui;
 
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -24,28 +23,33 @@ class PlayerCar {
   static const double offRoadDrag = 600.0;
   static const double turnRate = 2.1;
 
-  // Input flags
+  // Keyboard input flags
   bool _keyUp = false;
   bool _keyDown = false;
   bool _keyLeft = false;
   bool _keyRight = false;
 
+  // On-screen touch button flags
+  bool touchGas = false;
+  bool touchBrake = false;
+  bool touchLeft = false;
+  bool touchRight = false;
+
   /// Current speed converted to a 0–120 KM/H scale for the speedometer
   int get displayKmh => ((speed.abs() / maxSpeed) * 120).round();
 
-  
   int gear = 1; // 0 = Reverse (R), 1..6 = Forward Gears
   bool _nWasPressed = false;
   bool _mWasPressed = false;
 
   // Max speed (in KM/H) for each gear (index 0 = Reverse)
   static const List<int> gearMaxKmh = [
-    20,  // Gear 0 (R - Reverse)
-    20,  // Gear 1
-    30,  // Gear 2
-    40,  // Gear 3
-    60,  // Gear 4
-    80,  // Gear 5
+    20, // Gear 0 (R - Reverse)
+    20, // Gear 1
+    30, // Gear 2
+    40, // Gear 3
+    60, // Gear 4
+    80, // Gear 5
     100, // Gear 6
   ];
 
@@ -60,8 +64,16 @@ class PlayerCar {
     0.65, // Gear 6
   ];
 
-  /// Current transmission gear label ('D', 'R', or 'N')
+  /// Current transmission gear label ('R', '1'..'6')
   String get currentGear => gear == 0 ? 'R' : '$gear';
+
+  void shiftGearUp() {
+    gear = (gear + 1).clamp(0, 6);
+  }
+
+  void shiftGearDown() {
+    gear = (gear - 1).clamp(0, 6);
+  }
 
   /// Handles both WASD and Arrow keys for driving
   bool handleKeyEvent(Set<LogicalKeyboardKey> keysPressed) {
@@ -69,15 +81,14 @@ class PlayerCar {
     final bool mPressed = keysPressed.contains(LogicalKeyboardKey.keyM);
 
     if (nPressed && !_nWasPressed) {
-      gear = (gear - 1).clamp(0, 6);
+      shiftGearDown();
     }
     if (mPressed && !_mWasPressed) {
-      gear = (gear + 1).clamp(0, 6);
+      shiftGearUp();
     }
 
     _nWasPressed = nPressed;
     _mWasPressed = mPressed;
-
 
     _keyUp =
         keysPressed.contains(LogicalKeyboardKey.keyW) ||
@@ -116,25 +127,27 @@ class PlayerCar {
     for (int r = mapRows - 1; r >= 0; r--) {
       for (int c = mapCols - 1; c >= 0; c--) {
         if (_isRoadTile(worldGrid[r][c])) {
-          // Step 1 tile inward (up/left) from the outer curb so the car is centered in the lane
           final int spawnCol = max(0, c - 1);
           final int spawnRow = max(0, r - 1);
 
           x = spawnCol * tileSize + (tileSize / 2);
           y = spawnRow * tileSize + (tileSize / 2);
 
-          // Automatically face along the road (north = -pi/2, west = pi)
           if (spawnRow - 3 >= 0 &&
               _isRoadTile(worldGrid[spawnRow - 3][spawnCol])) {
-            angle = -pi / 2; // Facing North (up the vertical road)
+            angle = -pi / 2;
           } else if (spawnCol - 3 >= 0 &&
               _isRoadTile(worldGrid[spawnRow][spawnCol - 3])) {
-            angle = pi; // Facing West (left along the horizontal road)
+            angle = pi;
           } else {
             angle = -pi / 2;
           }
 
           speed = 0.0;
+          touchGas = false;
+          touchBrake = false;
+          touchLeft = false;
+          touchRight = false;
           return;
         }
       }
@@ -150,17 +163,19 @@ class PlayerCar {
     required int mapRows,
     required double tileSize,
   }) {
-    // Convert the active gear's KM/H limit into internal speed units
-    // Matches `int get displayKmh => ((speed.abs() / maxSpeed) * 120).round();`
+    final bool isAccelerating = _keyUp || touchGas;
+    final bool isBraking = _keyDown || touchBrake;
+    final bool isTurningLeft = _keyLeft || touchLeft;
+    final bool isTurningRight = _keyRight || touchRight;
+
     final double accelMult = gearAccelFactor[gear];
     final double gearCapSpeed = isOffRoad
         ? offRoadMaxSpeed
         : (gearMaxKmh[gear] / 120.0) * maxSpeed;
 
-    // Dedicated Throttle (_keyUp) & Brake (_keyDown)
-    if (_keyUp) {
+    // Dedicated Throttle & Brake
+    if (isAccelerating) {
       if (gear == 0) {
-        // Reverse Gear (R): throttle accelerates backward up to Gear R cap
         if (speed > 0) {
           speed = max(0, speed - braking * dt);
         } else {
@@ -172,25 +187,21 @@ class PlayerCar {
           }
         }
       } else {
-        // Forward Gears (1..6): throttle accelerates forward up to selected gear cap
         if (speed < 0) {
           speed = min(0, speed + braking * dt);
         } else if (speed < gearCapSpeed) {
           speed = min(gearCapSpeed, speed + (accel * accelMult) * dt);
         } else {
-          // Smooth engine braking if downshifted from a higher speed
           speed = max(gearCapSpeed, speed - (accel * 0.8) * dt);
         }
       }
-    } else if (_keyDown) {
-      // Brake pedal slows the car down toward 0 from either direction
+    } else if (isBraking) {
       if (speed > 0) {
         speed = max(0, speed - braking * dt);
       } else if (speed < 0) {
         speed = min(0, speed + braking * dt);
       }
     } else {
-      // Natural coasting friction
       if (speed > 0) {
         speed = max(0, speed - friction * dt);
       } else if (speed < 0) {
@@ -198,7 +209,7 @@ class PlayerCar {
       }
     }
 
-    // Off-road drag when driving forward or backward on grass/sidewalk
+    // Off-road drag
     if (isOffRoad && speed.abs() > offRoadMaxSpeed) {
       speed = speed > 0
           ? max(offRoadMaxSpeed, speed - offRoadDrag * dt)
@@ -210,10 +221,10 @@ class PlayerCar {
     if (speed.abs() > 5) {
       final double speedFactor = sqrt(speed.abs() / maxSpeed);
       final double reverseSign = speed >= 0 ? 1.0 : -1.0;
-      if (_keyLeft) {
+      if (isTurningLeft) {
         angle -= turnRate * dt * speedFactor * reverseSign;
       }
-      if (_keyRight) {
+      if (isTurningRight) {
         angle += turnRate * dt * speedFactor * reverseSign;
       }
     }
@@ -250,11 +261,11 @@ class PlayerCar {
     }
   }
 
-    ui.Image? _carSprite;
+  ui.Image? _carSprite;
 
   /// Pre-bakes a detailed 2.5D behind-the-car sprite for the player's vehicle
   Future<void> bakeCarSprite({
-    Color bodyColor = const Color(0xFF0288D1), // LTO Driving School Blue
+    Color bodyColor = const Color(0xFF0288D1),
   }) async {
     const int imgW = 240;
     const int imgH = 150;
@@ -262,7 +273,6 @@ class PlayerCar {
     final canvas = Canvas(recorder);
     final double w = imgW.toDouble();
     final double h = imgH.toDouble();
-
 
     final Color darkShade = Color.lerp(bodyColor, Colors.black, 0.32)!;
     final Color midShade = Color.lerp(bodyColor, Colors.black, 0.14)!;
@@ -308,7 +318,7 @@ class PlayerCar {
       darkPaint,
     );
 
-    // 3. Tapered Cabin & Roof (trapezoid silhouette for 2.5D perspective)
+    // 3. Tapered Cabin & Roof
     final Path cabinPath = Path()
       ..moveTo(52, 22)
       ..lineTo(w - 52, 22)
@@ -317,7 +327,6 @@ class PlayerCar {
       ..close();
     canvas.drawPath(cabinPath, midPaint);
 
-    // Roof highlight
     canvas.drawRRect(
       RRect.fromRectAndRadius(
         Rect.fromLTWH(56, 20, w - 112, 7),
@@ -325,7 +334,6 @@ class PlayerCar {
       ),
       highlightPaint,
     );
-
     // 4. Tinted Rear Windshield + Reflection Streak
     final Path windowPath = Path()
       ..moveTo(58, 28)
@@ -334,7 +342,6 @@ class PlayerCar {
       ..lineTo(43, 62)
       ..close();
     canvas.drawPath(windowPath, glassPaint);
-
     canvas.drawLine(
       const Offset(66, 32),
       const Offset(86, 58),
@@ -343,7 +350,6 @@ class PlayerCar {
         ..strokeWidth = 5
         ..strokeCap = StrokeCap.round,
     );
-
     // 5. Rear Trunk Spoiler
     canvas.drawRRect(
       RRect.fromRectAndRadius(
@@ -352,7 +358,6 @@ class PlayerCar {
       ),
       darkPaint,
     );
-
     // 6. Main Rear Body / Trunk Deck
     canvas.drawRRect(
       RRect.fromRectAndRadius(
@@ -361,37 +366,22 @@ class PlayerCar {
       ),
       bodyPaint,
     );
-
-    // Trunk top edge highlight
-    canvas.drawRect(
-      Rect.fromLTWH(30, 67, w - 60, 4),
-      highlightPaint,
-    );
-
-    // 7. License Plate Recess & Plate ("LTO 2026")
+    canvas.drawRect(Rect.fromLTWH(30, 67, w - 60, 4), highlightPaint);
+    // 7. License Plate
     canvas.drawRRect(
       RRect.fromRectAndRadius(
-        Rect.fromCenter(
-          center: Offset(w * 0.5, 96),
-          width: 54,
-          height: 22,
-        ),
+        Rect.fromCenter(center: Offset(w * 0.5, 96), width: 54, height: 22),
         const Radius.circular(4),
       ),
       darkPaint,
     );
     canvas.drawRRect(
       RRect.fromRectAndRadius(
-        Rect.fromCenter(
-          center: Offset(w * 0.5, 96),
-          width: 46,
-          height: 16,
-        ),
+        Rect.fromCenter(center: Offset(w * 0.5, 96), width: 46, height: 16),
         const Radius.circular(2),
       ),
       Paint()..color = Colors.white,
     );
-
     // 8. Rear Bumper Diffuser & Dual Exhaust Tips
     canvas.drawRRect(
       RRect.fromRectAndRadius(
@@ -403,8 +393,7 @@ class PlayerCar {
     final Paint exhaustPaint = Paint()..color = const Color(0xFF90A4AE);
     canvas.drawCircle(Offset(52, h - 14), 5.5, exhaustPaint);
     canvas.drawCircle(Offset(w - 52, h - 14), 5.5, exhaustPaint);
-
-    // 9. Base Tail Light Housings (unlit dark red)
+    // 9. Base Tail Light Housings
     final Paint housingPaint = Paint()..color = const Color(0xFF7F0000);
     canvas.drawRRect(
       RRect.fromRectAndRadius(
@@ -420,11 +409,9 @@ class PlayerCar {
       ),
       housingPaint,
     );
-
     final picture = recorder.endRecording();
     _carSprite = await picture.toImage(imgW, imgH);
   }
-
 
   /// Renders the behind-the-car view at the bottom center of the screen
   void render(
@@ -434,19 +421,19 @@ class PlayerCar {
     required bool isOffRoad,
   }) {
     final double centerX = screenWidth * 0.5;
-    final double baseY = screenHeight - 28.0;
-    const double drawW = 210.0;
-    const double drawH = 132.0;
-
-    // Subtle steering lean & off-road vibration
+    final double baseY = screenHeight - 24.0;
+    const double drawW = 200.0;
+    const double drawH = 126.0;
+    final bool isTurningLeft = _keyLeft || touchLeft;
+    final bool isTurningRight = _keyRight || touchRight;
+    final bool isBraking = _keyDown || touchBrake;
     final double steerLean =
-        ((_keyRight ? 1.0 : 0.0) - (_keyLeft ? 1.0 : 0.0)) *
+        ((isTurningRight ? 1.0 : 0.0) - (isTurningLeft ? 1.0 : 0.0)) *
         (speed.abs() / maxSpeed) *
         0.045;
-    final double bumpY =
-        (isOffRoad && speed.abs() > 10) ? sin(x * 0.25 + y * 0.25) * 2.5 : 0.0;
-
-    // Ground contact shadow
+    final double bumpY = (isOffRoad && speed.abs() > 10)
+        ? sin(x * 0.25 + y * 0.25) * 2.5
+        : 0.0;
     canvas.drawOval(
       Rect.fromCenter(
         center: Offset(centerX, baseY + 2),
@@ -455,18 +442,11 @@ class PlayerCar {
       ),
       Paint()..color = Colors.black.withValues(alpha: 0.42),
     );
-
     canvas.save();
     canvas.translate(centerX, baseY + bumpY);
     canvas.rotate(steerLean);
-
     if (_carSprite != null) {
-      final Rect dstRect = Rect.fromLTWH(
-        -drawW * 0.5,
-        -drawH,
-        drawW,
-        drawH,
-      );
+      final Rect dstRect = Rect.fromLTWH(-drawW * 0.5, -drawH, drawW, drawH);
       final Rect srcRect = Rect.fromLTWH(
         0,
         0,
@@ -474,18 +454,13 @@ class PlayerCar {
         _carSprite!.height.toDouble(),
       );
       canvas.drawImageRect(_carSprite!, srcRect, dstRect, Paint());
-
-      // Dynamic Brake Lights (bright red glow when holding Down/Brake)
-      final bool isBraking = _keyDown;
       final Paint tailGlow = Paint()
         ..color = isBraking
             ? const Color(0xFFFF1744)
             : const Color(0xFFD50000).withValues(alpha: 0.85);
-
       const double sx = drawW / 240.0;
       const double sy = drawH / 150.0;
       final double lightY = -drawH + 76 * sy;
-
       canvas.drawRRect(
         RRect.fromRectAndRadius(
           Rect.fromLTWH(-drawW * 0.5 + 28 * sx, lightY, 38 * sx, 14 * sy),
@@ -500,21 +475,28 @@ class PlayerCar {
         ),
         tailGlow,
       );
-
-      // White Reverse Backup Lights when shifted into Gear R (gear == 0)
       if (gear == 0) {
         final Paint revPaint = Paint()..color = const Color(0xFFFFFDE7);
         canvas.drawRect(
-          Rect.fromLTWH(-drawW * 0.5 + 54 * sx, lightY + 3 * sy, 10 * sx, 8 * sy),
+          Rect.fromLTWH(
+            -drawW * 0.5 + 54 * sx,
+            lightY + 3 * sy,
+            10 * sx,
+            8 * sy,
+          ),
           revPaint,
         );
         canvas.drawRect(
-          Rect.fromLTWH(drawW * 0.5 - 64 * sx, lightY + 3 * sy, 10 * sx, 8 * sy),
+          Rect.fromLTWH(
+            drawW * 0.5 - 64 * sx,
+            lightY + 3 * sy,
+            10 * sx,
+            8 * sy,
+          ),
           revPaint,
         );
       }
     }
-
     canvas.restore();
   }
 }
