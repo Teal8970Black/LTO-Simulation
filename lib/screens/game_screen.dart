@@ -18,11 +18,100 @@ class GameScreen extends StatefulWidget {
 class _GameScreenState extends State<GameScreen> {
   late final Pseudo3DTiledSimulator _game;
   bool _hasSavedCurrentResult = false;
+  bool _isPauseDialogOpen = false;
 
   @override
   void initState() {
     super.initState();
     _game = Pseudo3DTiledSimulator();
+  }
+
+  void _clearTouchInputs() {
+    _game.drivingSim.playerCar.touchBrake = false;
+    _game.drivingSim.playerCar.touchGas = false;
+    _game.drivingSim.playerCar.touchLeft = false;
+    _game.drivingSim.playerCar.touchRight = false;
+  }
+
+  void _backToMainMenu() {
+    _clearTouchInputs();
+    Navigator.of(context).pop();
+  }
+
+  Future<void> _openPauseMenu() async {
+    if (_isPauseDialogOpen) return;
+    _isPauseDialogOpen = true;
+    _clearTouchInputs();
+    _game.paused = true;
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        return AlertDialog(
+          backgroundColor: const Color(0xFF1E1E2C),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+            side: BorderSide(
+              color: Colors.amber.withValues(alpha: 0.7),
+              width: 2,
+            ),
+          ),
+          title: const Row(
+            children: [
+              Icon(Icons.pause_circle_filled_rounded, color: Colors.amber),
+              SizedBox(width: 10),
+              Text(
+                'GAME PAUSED',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w900,
+                  fontSize: 18,
+                ),
+              ),
+            ],
+          ),
+          content: const Text(
+            'Do you want to continue driving or return to the Main Menu?',
+            style: TextStyle(color: Colors.white70, fontSize: 14),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                Navigator.of(dialogContext).pop();
+              },
+              child: const Text(
+                'RESUME',
+                style: TextStyle(
+                  color: Colors.greenAccent,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.amber,
+                foregroundColor: Colors.black,
+              ),
+              onPressed: () {
+                Navigator.of(dialogContext).pop();
+                _backToMainMenu();
+              },
+              icon: const Icon(Icons.home_rounded, size: 18),
+              label: const Text(
+                'BACK TO MAIN MENU',
+                style: TextStyle(fontWeight: FontWeight.w900),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (mounted) {
+      _game.paused = false;
+      _isPauseDialogOpen = false;
+    }
   }
 
   Future<void> _saveExamAttempt(Pseudo3DTiledSimulator game) async {
@@ -59,8 +148,9 @@ class _GameScreenState extends State<GameScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final screenW = MediaQuery.sizeOf(context).width;
-    final bool isCompactPhone = screenW < 850;
+    final screenSize = MediaQuery.sizeOf(context);
+    final bool isCompactPhone = screenSize.shortestSide < 600;
+    final double pauseBtnSize = isCompactPhone ? 38.0 : 44.0;
 
     return Scaffold(
       body: Stack(
@@ -225,8 +315,57 @@ class _GameScreenState extends State<GameScreen> {
             },
           ),
 
-          // On-Screen Mobile Driving Controls
-          _buildTouchControls(isCompactPhone),
+          // Pause button in top-right corner
+          Positioned(
+            top: 12,
+            right: 12,
+            child: SafeArea(
+              child: Tooltip(
+                message: 'Pause Game',
+                child: Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    onTap: _openPauseMenu,
+                    customBorder: const CircleBorder(),
+                    child: Ink(
+                      width: pauseBtnSize,
+                      height: pauseBtnSize,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [
+                            const Color(0xFF1E2638).withValues(alpha: 0.92),
+                            const Color(0xFF0E131F).withValues(alpha: 0.94),
+                          ],
+                        ),
+                        border: Border.all(
+                          color: Colors.amber.withValues(alpha: 0.7),
+                          width: 1.5,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.45),
+                            blurRadius: 8,
+                            offset: const Offset(0, 3),
+                          ),
+                        ],
+                      ),
+                      child: Icon(
+                        Icons.pause_rounded,
+                        color: Colors.amber,
+                        size: isCompactPhone ? 20 : 22,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+
+          // On-Screen Mobile Driving Controls (portrait & landscape phone viewports)
+          if (isCompactPhone) _buildTouchControls(isCompactPhone),
         ],
       ),
     );
