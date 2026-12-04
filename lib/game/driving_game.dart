@@ -21,6 +21,7 @@ import 'package:xml/xml.dart';
 import '../structures/buildings.dart';
 import '../structures/houses.dart';
 import '../structures/shops.dart';
+import '../structures/traffic_signs.dart';
 import '../coponents/car.dart';
 import '../coponents/npc.dart';
 import '../coponents/npc_car.dart';
@@ -70,6 +71,7 @@ enum PropKind {
   noUTurnSign,
   schoolZoneSign,
   pedestrianCrossingSign,
+  roadSign,
 
   // stuctures
   house,
@@ -79,7 +81,15 @@ enum PropKind {
   school,
   schoolSmall,
   hotel,
+  building,
   tree,
+}
+
+class TiledTileSprite {
+  final ui.Image image;
+  final Rect sourceRect;
+
+  const TiledTileSprite({required this.image, required this.sourceRect});
 }
 
 //This is a container holding the exact world X & Y coordinates, size, and type of a signle building, tree or traffic light.
@@ -88,24 +98,43 @@ class WorldProp {
   final double worldX; //Horizontal Posiiton of an object
   final double worldY; //Vertical Posiiton of an object
   final PropKind kind; //Type of Object
+  final BuildingKind? buildingKind;
   final double worldWidth; //Object's world width
   final double worldHeight; //Object's world height
+  final String?
+  signName; //Used by roadSign (e.g., "sign_stop", "sign_school_zone")
+  final bool hasCollision; //Used by roadSign (true = has collision box, false = no collision box)
+  final double collisionWidth;
+  final double collisionDepth;
   final bool isHorizontalRoad;
   final double facingAngle; // Direction the signal bulbs face (in radians)
   final int speedLimit; // Used by speedLimitSign (e.g., 30, 40, 60)
   final bool
   oneWayRight; // Used by oneWaySign (true = right arrow, false = left arrow)
+  int? tiledGid;
+
+  Rect get collisionRect => Rect.fromCenter(
+    center: Offset(worldX, worldY),
+    width: collisionWidth,
+    height: collisionDepth,
+  );
 
   WorldProp({
     required this.worldX,
     required this.worldY,
     required this.kind,
+    this.buildingKind,
     required this.worldWidth,
     required this.worldHeight,
+    this.signName,
+    this.hasCollision = true,
+    this.collisionWidth = 36.0,
+    this.collisionDepth = 36.0,
     this.isHorizontalRoad = true,
     this.facingAngle = 0.0,
     this.speedLimit = 40,
     this.oneWayRight = true,
+    this.tiledGid,
   });
 }
 
@@ -133,7 +162,137 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
   // defines the map of the game
   static const double tileSize =
       64.0; //each tile occupies 64x64 units in the world.
-  static const double texTileSize = 32.0; //Each tile is represented by a 32x32 texture when creating the ground image
+  static const double texTileSize = 16.0;
+  static const Map<int, String> _signTileIdToName = {
+    112: 'sign_barrier_h',
+    113: 'sign_barrier_v',
+    114: 'sign_barricade',
+    115: 'sign_roundabout_island',
+    116: 'sign_cone',
+    117: 'sign_fire_hydrant',
+    118: 'traffic_light_s',
+    119: 'traffic_light_s',
+    120: 'ped_walk',
+    121: 'ped_stop',
+    122: 'sign_stud',
+    123: 'sign_marker_star',
+    124: 'sign_flag',
+    125: 'sign_chevron',
+    126: 'sign_stop',
+    127: 'sign_give_way',
+    128: 'sign_no_entry',
+    129: 'sign_no_cars',
+    130: 'sign_no_motorcycles',
+    131: 'sign_no_trucks',
+    132: 'sign_no_bicycles',
+    133: 'sign_no_handcarts',
+    134: 'sign_no_left_turn',
+    135: 'sign_no_right_turn',
+    136: 'sign_no_u_turn',
+    137: 'sign_no_parking',
+    138: 'sign_no_passing',
+    139: 'sign_no_overtaking',
+    140: 'sign_no_horn',
+    141: 'sign_speed_30',
+    142: 'sign_speed_40',
+    143: 'sign_speed_50',
+    144: 'sign_speed_60',
+    145: 'sign_speed_100',
+    146: 'sign_min_speed_40',
+    147: 'sign_end_speed_60',
+    148: 'sign_width_2m',
+    149: 'sign_height_3_5m',
+    150: 'sign_checkpoint',
+    151: 'sign_go_straight',
+    152: 'sign_turn_left',
+    153: 'sign_keep_right',
+    154: 'sign_pass_either_side',
+    155: 'sign_turn_right_ahead',
+    156: 'sign_two_way_ahead',
+    157: 'sign_roundabout_mandatory',
+    158: 'sign_one_way_right',
+    159: 'sign_one_way_straight',
+    160: 'sign_stop_here',
+    161: 'sign_no_stopping',
+    162: 'sign_no_parking_blue',
+    163: 'sign_no_loading',
+    164: 'sign_no_waiting',
+    165: 'sign_loading_zone',
+    166: 'sign_loading_unloading',
+    167: 'sign_2h_parking',
+    168: 'sign_1h_parking',
+    169: 'sign_bus_stop',
+    170: 'sign_tow_away',
+    171: 'sign_parking_area',
+    172: 'sign_no_pedestrians',
+    173: 'sign_priority_road',
+    174: 'sign_sharp_curve_junction',
+    175: 'sign_winding_road_s',
+    176: 'sign_sharp_turn',
+    177: 'sign_winding_road_w',
+    178: 'sign_slippery_road',
+    179: 'sign_side_road',
+    180: 'sign_t_junction',
+    181: 'sign_y_junction',
+    182: 'sign_crossroads',
+    183: 'sign_staggered_road',
+    184: 'sign_merging_traffic',
+    185: 'sign_roundabout_warning',
+    186: 'sign_traffic_lights_ahead',
+    187: 'sign_steep_descent',
+    188: 'sign_give_way_ahead',
+    189: 'sign_road_narrows',
+    190: 'sign_narrow_bridge',
+    191: 'sign_two_way_traffic',
+    192: 'sign_uneven_road',
+    193: 'sign_falling_rocks',
+    194: 'sign_ped_crossing_warn',
+    195: 'sign_children_warn',
+    196: 'sign_steep_grade',
+    197: 'sign_loose_gravel',
+    198: 'sign_road_work',
+    199: 'sign_detour',
+    200: 'sign_railroad_x',
+    201: 'sign_level_crossing',
+    202: 'sign_obstacle',
+    203: 'sign_crosswind',
+    204: 'sign_ped_crossing_hv',
+    205: 'sign_school_zone',
+    206: 'sign_pwd_crossing',
+    207: 'sign_bicycle_crossing',
+    208: 'sign_town_dir',
+    209: 'sign_city_dir',
+    210: 'sign_exit',
+    211: 'sign_arrow_dir',
+    212: 'sign_tourist_area',
+    213: 'sign_route_5',
+    214: 'sign_ah26',
+    215: 'sign_km_post',
+    216: 'sign_end_route',
+    217: 'sign_expressway_x',
+    218: 'sign_hospital',
+    219: 'sign_first_aid',
+    220: 'sign_telephone',
+    221: 'sign_gas_station',
+    222: 'sign_parking_svc',
+    223: 'sign_service_zone',
+    224: 'sign_rest_area',
+    225: 'sign_info',
+    226: 'sign_ferry',
+    227: 'sign_refreshments',
+    228: 'sign_airport',
+    229: 'sign_wc',
+  };
+
+  static const Map<int, String> _structureTileIdToName = {
+    0: 'building_hospital',
+    1: 'building_hotel',
+    2: 'building_school',
+    3: 'tree_1',
+    4: 'tree_2',
+    5: 'tree_3',
+    6: 'tree_4',
+  };
 
   //num of columns and rows
   int mapCols = 120;
@@ -148,6 +307,7 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
       []; //stores the objects placed in the game.
   final Map<PropKind, ui.Image> _propSprites =
       {}; //stores the visual image or sprite of that object
+  Map<BuildingKind, BuildingSprite> _buildingSprites = {};
 
   final GameRenderer _renderer = GameRenderer(); // imported from rendering.dart
   final PlayerCar playerCar = PlayerCar(); // imported from the car.dart
@@ -157,6 +317,8 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
   final ScenarioManager scenarioManager = ScenarioManager();
   final Map<String, Rect> scenarioZones = {};
   final List<RoadMarkingZone> roadZones = [];
+  Map<String, List<int>> _tiledLayers = {};
+  Map<int, TiledTileSprite> _tiledTileSprites = {};
 
   double _signalTimer = 0.0; //tracks the elapse time for the traffic light
 
@@ -164,15 +326,18 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
   @override
   Future<void> onLoad() async {
     await playerCar.bakeCarSprite(); //prepares the player's car sprite
+    await SignSpriteSheet.load(); //prepares the traffic sign sprite sheet
+    _buildingSprites = await loadAllBuildings();
     await _loadStructureSprites(); //loads the images for the structures
     await _npcManager.bakeWalkingSprites(); //prepares pedestrian graphics
     await _trafficManager.bakeVehicleSprites(); //prepares AI vehicle sprites
     await loadTiledMap(); //read the tiled map and converts its information into the game's internal grid
     await _renderer.bakeWorldTexture(
-      worldGrid: worldGrid,
       mapRows: mapRows,
       mapCols: mapCols,
       texTileSize: texTileSize,
+      tileLayers: _tiledLayers,
+      tileSprites: _tiledTileSprites,
     ); //creates the ground texture used by the psuedo-3d rendering system
     _renderer.bakeMiniMap(
       worldGrid: worldGrid,
@@ -199,6 +364,7 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
       tileSize: tileSize,
       playerX: playerCar.x,
       playerY: playerCar.y,
+      worldProps: worldProps,
       count: 50,
       roadZones: roadZones,
     );
@@ -222,8 +388,14 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
 
   //This function will help the code convert the tiled map into something that flutter will understand
   Future<void> loadTiledMap() async {
+    worldProps.clear();
+    scenarioZones.clear();
+    roadZones.clear();
+    if (_buildingSprites.isEmpty) {
+      _buildingSprites = await loadAllBuildings();
+    }
     final String tmxString = await rootBundle.loadString(
-      'assets/tiles/city_map.tmx',
+      'assets/tiles/map240_pseudo.tmx',
     ); //The .tmx file is an XML-based map format and flutter loads that text asset from asset and reads it as text (loadString)
     final XmlDocument document = XmlDocument.parse(
       tmxString,
@@ -241,8 +413,8 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
       (_) => List.filled(mapCols, TileType.grass),
     );
 
-    // Collect all tileset firstgids in descending order so we can convert
-    // any tileset's GID back to its 1-based local tile index (1..11)
+    // Collect all tileset firstgids in descending order so GIDs can be
+    // converted to their local tile IDs.
     final List<int> firstGids =
         mapElement
             .findElements('tileset')
@@ -250,47 +422,74 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
             .toList()
           ..sort((a, b) => b.compareTo(a));
 
-    final XmlElement layerElement = mapElement.findElements('layer').first;
-    final XmlElement dataElement = layerElement.findElements('data').first;
-    final String csvText = dataElement.innerText.trim(); //trims it first
-    final List<int> gids = csvText
-        .split(',')
-        .map((s) => int.tryParse(s.trim()) ?? 0) //then removes unnecessary spaces, and converts text into integers (uses 0 if conversion fails)
-        .toList();
-    // Then it will convert the GIDs into TileTypes using this nested loop
-    // outer loop goes through every row, and inner loop goes through each cols
-    for (int r = 0; r < mapRows; r++) {
-      for (int c = 0; c < mapCols; c++) {
-        final int index = r * mapCols + c;
-        if (index < gids.length) {
-          final int fullGid = gids[index];
-          final bool isRotated90 = (fullGid & 0x20000000) != 0;
-          final int rawGid = fullGid & 0x1FFFFFFF;
-
-          // Normalize rawGid to 1-based local tile index regardless of tileset order
-          int localTileId = rawGid;
-          for (final fg in firstGids) {
-            if (rawGid >= fg) {
-              localTileId = (rawGid - fg) + 1;
-              break;
-            }
-          }
-          TileType type = _mapTileGidToType(localTileId);
-          if (isRotated90) {
-            if (type == TileType.crosswalkV) type = TileType.crosswalkH;
-            if (type == TileType.centerLineV) type = TileType.centerLineH;
-            if (type == TileType.laneLineV) type = TileType.laneLineH;
-          }
-          worldGrid[r][c] = type;
+    final Map<String, List<int>> layers = {
+      for (final layer in mapElement.findElements('layer'))
+        layer.getAttribute('name') ?? '': _readTiledLayerGids(layer),
+    };
+    _tiledLayers = layers;
+    final Map<int, String> tileObjectNames = await _loadTiledObjectNames(
+      mapElement,
+    );
+    final Map<String, int> signTileGids = {
+      for (final entry in tileObjectNames.entries)
+        if (entry.value.startsWith('sign_')) entry.value: entry.key,
+    };
+    final Set<int> usedTileGids = {
+      for (final gids in layers.values)
+        for (final gid in gids)
+          if ((gid & 0x1FFFFFFF) != 0) gid & 0x1FFFFFFF,
+    };
+    for (final group in mapElement.findElements('objectgroup')) {
+      for (final object in group.findElements('object')) {
+        final int? gid = int.tryParse(object.getAttribute('gid') ?? '');
+        if (gid != null && (gid & 0x1FFFFFFF) != 0) {
+          usedTileGids.add(gid & 0x1FFFFFFF);
         }
+        final String objectType =
+            (object.getAttribute('type') ??
+                    object.getAttribute('name') ??
+                    '')
+                .toLowerCase();
+        final int? signGid = signTileGids[objectType];
+        if (signGid != null) usedTileGids.add(signGid);
       }
     }
-    // After the map is read, this reads custom objects placed in tiled
-    // if no custom buildings were found, it will automatically generate structures
-    final bool hasCustomBuildings = _loadPropsFromTiledObjects(mapElement);
-    if (!hasCustomBuildings) {
-      _autoPopulateBuildingsAndTrees();
+    _tiledTileSprites = await _loadTiledTileSprites(mapElement, usedTileGids);
+    final List<int> groundGids = _requiredLayer(layers, 'ground');
+    final List<int> roadGids = _requiredLayer(layers, 'road');
+    final List<int> markingGids = _requiredLayer(layers, 'marks');
+
+    for (int i = 0; i < mapRows * mapCols; i++) {
+      TileType type = _mapGroundTileGidToType(
+        _localTileId(groundGids[i], firstGids),
+      );
+
+      final int roadGid = roadGids[i];
+      if ((roadGid & 0x1FFFFFFF) != 0) {
+        type = _mapRoadTileGidToType(_localTileId(roadGid, firstGids));
+      }
+
+      final int markingGid = markingGids[i];
+      final TileType? marking = _mapMarkingTileGidToType(
+        _localTileId(markingGid, firstGids),
+      );
+      if (marking != null) {
+        type = (markingGid & 0x20000000) != 0
+            ? _transposeTileType(marking)
+            : marking;
+      }
+
+      worldGrid[i ~/ mapCols][i % mapCols] = type;
     }
+
+    final double worldScale =
+        tileSize / double.parse(mapElement.getAttribute('tilewidth')!);
+    _loadPropsFromTiledObjects(
+      mapElement,
+      tileObjectNames: tileObjectNames,
+      signTileGids: signTileGids,
+      worldScale: worldScale,
+    );
     // Tells NPCManager from npc.dart to spawn pedestrians using the sidewalk info
     _npcManager.spawnOnSidewalks(
       worldGrid: worldGrid,
@@ -298,6 +497,7 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
       mapCols: mapCols,
       tileSize: tileSize,
       count: 45,
+      worldProps: worldProps,
     );
     // Tells the playerCar from car.dart to spawn the car on the road
     playerCar.spawnOnRoad(
@@ -313,9 +513,200 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
       tileSize: tileSize,
       playerX: playerCar.x,
       playerY: playerCar.y,
+      worldProps: worldProps,
       count: 50,
       roadZones: roadZones,
     );
+  }
+
+  List<int> _readTiledLayerGids(XmlElement layer) {
+    final Iterable<XmlElement> dataElements = layer.findElements('data');
+    if (dataElements.isEmpty ||
+        dataElements.first.getAttribute('encoding') != 'csv') {
+      throw FormatException(
+        'Expected CSV tile data in Tiled layer "${layer.getAttribute('name')}".',
+      );
+    }
+
+    final List<int> gids = dataElements.first.innerText
+        .split(',')
+        .map((value) => int.parse(value.trim()))
+        .toList();
+    if (gids.length != mapRows * mapCols) {
+      throw FormatException(
+        'Tiled layer "${layer.getAttribute('name')}" has '
+        '${gids.length} cells; expected ${mapRows * mapCols}.',
+      );
+    }
+    return gids;
+  }
+
+  List<int> _requiredLayer(Map<String, List<int>> layers, String name) {
+    final List<int>? gids = layers[name];
+    if (gids == null) {
+      throw FormatException('Required Tiled layer "$name" is missing.');
+    }
+    return gids;
+  }
+
+  Future<Map<int, TiledTileSprite>> _loadTiledTileSprites(
+    XmlElement mapElement,
+    Set<int> usedTileGids,
+  ) async {
+    final Map<String, ui.Image> images = {};
+    final Map<int, TiledTileSprite> tileSprites = {};
+
+    Future<ui.Image> loadImage(String assetPath) async {
+      final String normalizedPath = assetPath.replaceAll('\\', '/');
+      final ui.Image? cachedImage = images[normalizedPath];
+      if (cachedImage != null) return cachedImage;
+
+      final imageData = await rootBundle.load(normalizedPath);
+      final ui.Codec codec = await ui.instantiateImageCodec(
+        imageData.buffer.asUint8List(
+          imageData.offsetInBytes,
+          imageData.lengthInBytes,
+        ),
+      );
+      final ui.Image image = (await codec.getNextFrame()).image;
+      images[normalizedPath] = image;
+      return image;
+    }
+
+    for (final XmlElement mapTileset in mapElement.findElements('tileset')) {
+      final int firstGid =
+          int.tryParse(mapTileset.getAttribute('firstgid') ?? '') ?? 0;
+      final String? tilesetSource = mapTileset.getAttribute('source');
+      final XmlElement tilesetData;
+      if (tilesetSource == null) {
+        tilesetData = mapTileset;
+      } else {
+        final String normalizedSource = tilesetSource.replaceAll('\\', '/');
+        final XmlDocument tilesetDocument = XmlDocument.parse(
+          await rootBundle.loadString('assets/tiles/$normalizedSource'),
+        );
+        tilesetData = tilesetDocument.rootElement;
+      }
+
+      final List<XmlElement> atlasImages = tilesetData
+          .findElements('image')
+          .toList();
+      if (atlasImages.isNotEmpty) {
+        final int columns =
+            int.tryParse(tilesetData.getAttribute('columns') ?? '') ?? 0;
+        final int tileCount =
+            int.tryParse(tilesetData.getAttribute('tilecount') ?? '') ?? 0;
+        if (columns <= 0 || tileCount <= 0) continue;
+
+        final String imageSource =
+            atlasImages.first.getAttribute('source') ?? '';
+        if (imageSource.isEmpty) continue;
+        final String tilesetDirectory =
+            tilesetSource != null && tilesetSource.contains('/')
+            ? tilesetSource.substring(0, tilesetSource.lastIndexOf('/') + 1)
+            : '';
+        final ui.Image image = await loadImage(
+          'assets/tiles/$tilesetDirectory$imageSource',
+        );
+        final int tileWidth =
+            int.tryParse(tilesetData.getAttribute('tilewidth') ?? '') ?? 0;
+        final int tileHeight =
+            int.tryParse(tilesetData.getAttribute('tileheight') ?? '') ?? 0;
+        final int margin =
+            int.tryParse(tilesetData.getAttribute('margin') ?? '') ?? 0;
+        final int spacing =
+            int.tryParse(tilesetData.getAttribute('spacing') ?? '') ?? 0;
+
+        for (int tileId = 0; tileId < tileCount; tileId++) {
+          final int gid = firstGid + tileId;
+          if (!usedTileGids.contains(gid)) continue;
+          final int sourceX =
+              margin + (tileId % columns) * (tileWidth + spacing);
+          final int sourceY =
+              margin + (tileId ~/ columns) * (tileHeight + spacing);
+          tileSprites[gid] = TiledTileSprite(
+            image: image,
+            sourceRect: Rect.fromLTWH(
+              sourceX.toDouble(),
+              sourceY.toDouble(),
+              tileWidth.toDouble(),
+              tileHeight.toDouble(),
+            ),
+          );
+        }
+        continue;
+      }
+
+      for (final XmlElement tile in tilesetData.findElements('tile')) {
+        final int? tileId = int.tryParse(tile.getAttribute('id') ?? '');
+        if (tileId == null) continue;
+        final int gid = firstGid + tileId;
+        if (!usedTileGids.contains(gid)) continue;
+        final List<XmlElement> tileImages = tile.findElements('image').toList();
+        if (tileImages.isEmpty) continue;
+
+        final String imageSource =
+            tileImages.first.getAttribute('source') ?? '';
+        if (imageSource.isEmpty) continue;
+        final String tilesetDirectory =
+            tilesetSource != null && tilesetSource.contains('/')
+            ? tilesetSource.substring(0, tilesetSource.lastIndexOf('/') + 1)
+            : '';
+        final ui.Image image = await loadImage(
+          'assets/tiles/$tilesetDirectory$imageSource',
+        );
+        tileSprites[gid] = TiledTileSprite(
+          image: image,
+          sourceRect: Rect.fromLTWH(
+            0,
+            0,
+            image.width.toDouble(),
+            image.height.toDouble(),
+          ),
+        );
+      }
+    }
+
+    return tileSprites;
+  }
+
+  int _localTileId(int gid, List<int> firstGids) {
+    final int rawGid = gid & 0x1FFFFFFF;
+    if (rawGid == 0) return 0;
+    for (final int firstGid in firstGids) {
+      if (rawGid >= firstGid) return rawGid - firstGid + 1;
+    }
+    return 0;
+  }
+
+  Future<Map<int, String>> _loadTiledObjectNames(XmlElement mapElement) async {
+    final Map<int, String> objectNames = {};
+    for (final XmlElement tileset in mapElement.findElements('tileset')) {
+      final String? source = tileset.getAttribute('source');
+      if (source == null) continue;
+
+      final int firstGid = int.parse(tileset.getAttribute('firstgid')!);
+      final XmlDocument tilesetDocument = XmlDocument.parse(
+        await rootBundle.loadString('assets/tiles/$source'),
+      );
+      for (final XmlElement tile in tilesetDocument.findAllElements('tile')) {
+        String? name = tile.getAttribute('type');
+        for (final XmlElement property
+            in tile
+                .findElements('properties')
+                .expand((properties) => properties.findElements('property'))) {
+          if (property.getAttribute('name') == 'name') {
+            name ??= property.getAttribute('value');
+            break;
+          }
+        }
+        if (name != null) {
+          objectNames[firstGid + int.parse(tile.getAttribute('id')!)] = name
+              .toLowerCase();
+        }
+      }
+    }
+    return objectNames;
   }
 
   /// Helper to parse sign/light facing direction from Tiled rotation or name suffix (_n, _s, _e, _w)
@@ -334,108 +725,260 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
 
   // This function checks the object layer of tiled map.
   // It loops through objects and examines their type or class
-  bool _loadPropsFromTiledObjects(XmlElement mapElement) {
-    bool foundBuildings = false;
+  void _loadPropsFromTiledObjects(
+    XmlElement mapElement, {
+    required Map<int, String> tileObjectNames,
+    required Map<String, int> signTileGids,
+    required double worldScale,
+  }) {
+    int signsFirstGid = 0;
+    int structuresFirstGid = 0;
+    for (final XmlElement tileset in mapElement.findElements('tileset')) {
+      final String? source = tileset.getAttribute('source');
+      final int firstGid =
+          int.tryParse(tileset.getAttribute('firstgid') ?? '') ?? 0;
+      if (source?.endsWith('lto_signs_palette.tsx') ?? false) {
+        signsFirstGid = firstGid;
+      } else if (source?.endsWith('lto_structures_palette.tsx') ?? false) {
+        structuresFirstGid = firstGid;
+      }
+    }
+
     for (final group in mapElement.findElements('objectgroup')) {
       for (final obj in group.findElements('object')) {
-        final String rawType =
-            (obj.getAttribute('type') ?? obj.getAttribute('name') ?? '')
+        final int propCountBefore = worldProps.length;
+        final Map<String, String> objectProperties = {};
+        for (final XmlElement properties in obj.findElements('properties')) {
+          for (final XmlElement property in properties.findElements(
+            'property',
+          )) {
+            final String? name = property.getAttribute('name');
+            if (name != null) {
+              objectProperties[name] =
+                  property.getAttribute('value') ?? property.innerText;
+            }
+          }
+        }
+        final double? collisionWidthPx = double.tryParse(
+          objectProperties['collision_width_px'] ?? '',
+        );
+        final double? collisionDepthPx = double.tryParse(
+          objectProperties['collision_depth_px'] ?? '',
+        );
+        final int? objectGid = int.tryParse(obj.getAttribute('gid') ?? '');
+        final int? rawObjectGid = objectGid == null
+            ? null
+            : objectGid & 0x1FFFFFFF;
+        final String? tileObjectType = rawObjectGid == null
+            ? null
+            : tileObjectNames[rawObjectGid];
+        final String objectType = (obj.getAttribute('type') ?? '').trim();
+        final String objectName = (obj.getAttribute('name') ?? '').trim();
+        final bool hasNamedObject = objectName.isNotEmpty &&
+            objectName.toLowerCase() != 'object';
+        String rawType =
+            (objectType.isNotEmpty
+                    ? objectType
+                    : hasNamedObject
+                    ? objectName
+                    : tileObjectType ?? '')
                 .toLowerCase();
-        final double ox = double.tryParse(obj.getAttribute('x') ?? '0') ?? 0;
-        final double oy = double.tryParse(obj.getAttribute('y') ?? '0') ?? 0;
+        if (tileObjectType != null &&
+            tileObjectType.startsWith('sign_') &&
+            (!rawType.startsWith('sign_') ||
+                !signTileGids.containsKey(rawType))) {
+          rawType = tileObjectType;
+        }
+        if (rawType.isEmpty && rawObjectGid != null) {
+          if (structuresFirstGid > 0 && rawObjectGid >= structuresFirstGid) {
+            rawType =
+                _structureTileIdToName[rawObjectGid - structuresFirstGid] ?? '';
+          } else if (signsFirstGid > 0 && rawObjectGid >= signsFirstGid) {
+            rawType = _signTileIdToName[rawObjectGid - signsFirstGid] ?? '';
+          }
+        }
+        final int? signTileGid = rawType.startsWith('sign_')
+            ? signTileGids[rawType]
+            : null;
+        if (rawType.startsWith('sign_') && signTileGid == null) {
+          throw FormatException(
+            'No matching sign tile in lto_signs_palette.tsx for "$rawType".',
+          );
+        }
+        final int? propTileGid = signTileGid ?? rawObjectGid;
+        final double ox =
+            (double.tryParse(obj.getAttribute('x') ?? '0') ?? 0) * worldScale;
+        final double oy =
+            (double.tryParse(obj.getAttribute('y') ?? '0') ?? 0) * worldScale;
         final double ow =
-            double.tryParse(obj.getAttribute('width') ?? '0') ?? 0;
+            (double.tryParse(obj.getAttribute('width') ?? '0') ?? 0) *
+            worldScale;
         final double oh =
-            double.tryParse(obj.getAttribute('height') ?? '0') ?? 0;
+            (double.tryParse(obj.getAttribute('height') ?? '0') ?? 0) *
+            worldScale;
+        final bool isTileObject = obj.getAttribute('gid') != null;
         final double centerX = ox + ow * 0.5;
-        final double centerY = oy + oh * 0.5;
-        if (rawType.contains('house')) {
-          foundBuildings = true;
+        final double centerY = isTileObject ? oy - oh * 0.5 : oy + oh * 0.5;
+        final BuildingKind? bKind = buildingKindFromName(rawType);
+        if (rawType.startsWith('sign_') ||
+            rawType == 'ped_walk' ||
+            rawType == 'ped_stop') {
+          final String baseSignName = rawType.replaceFirst(
+            RegExp(r'_[nsew]$'),
+            '',
+          );
+          worldProps.add(
+            WorldProp(
+              worldX: centerX,
+              worldY: centerY,
+              kind: PropKind.roadSign,
+              worldWidth: ow > 0 ? ow : 16,
+              worldHeight: oh > 0 ? oh : 16,
+              signName: baseSignName,
+              tiledGid: propTileGid,
+              hasCollision: true,
+              collisionWidth: baseSignName == 'sign_cone' ||
+                      baseSignName == 'sign_fire_hydrant'
+                  ? (collisionWidthPx != null
+                        ? collisionWidthPx * worldScale
+                        : 16)
+                  : 8,
+              collisionDepth: baseSignName == 'sign_cone' ||
+                      baseSignName == 'sign_fire_hydrant'
+                  ? (collisionDepthPx != null
+                        ? collisionDepthPx * worldScale
+                        : 16)
+                  : 8,
+              facingAngle: _parseTiledFacingAngle(obj, rawType),
+            ),
+          );
+        } else if (bKind != null) {
+          final BuildingSpec spec = kBuildingSpecs[bKind]!;
+          final BuildingSprite sprite = _buildingSprites[bKind]!;
+          final double visualW = ow > 0 ? ow : spec.widthTiles * tileSize;
+          final double visualH = oh > 0 ? oh : visualW * sprite.aspect;
+          worldProps.add(
+            WorldProp(
+              worldX: centerX,
+              worldY: centerY,
+              kind: switch (bKind) {
+                BuildingKind.hospital => PropKind.hospital,
+                BuildingKind.hotel => PropKind.hotel,
+                BuildingKind.school => PropKind.school,
+                _ => PropKind.building,
+              },
+              buildingKind: bKind,
+              worldWidth: visualW,
+              worldHeight: visualH,
+              collisionWidth: ow > 0 ? ow : spec.collisionWidth,
+              collisionDepth: oh > 0 ? oh : spec.collisionDepth,
+            ),
+          );
+        } else if (rawType.contains('house')) {
           worldProps.add(
             WorldProp(
               worldX: centerX,
               worldY: centerY,
               kind: PropKind.house,
-              worldWidth: 260,
-              worldHeight: 220,
+              worldWidth: ow > 0 ? ow : 260,
+              worldHeight: oh > 0 ? oh : 220,
+              collisionWidth: ow > 0 ? ow : 36,
+              collisionDepth: oh > 0 ? oh : 36,
             ),
           );
         } else if (rawType.contains('shop') || rawType.contains('store')) {
-          foundBuildings = true;
           worldProps.add(
             WorldProp(
               worldX: centerX,
               worldY: centerY,
               kind: PropKind.shop,
-              worldWidth: 300,
-              worldHeight: 210,
+              worldWidth: ow > 0 ? ow : 300,
+              worldHeight: oh > 0 ? oh : 210,
+              collisionWidth: ow > 0 ? ow : 36,
+              collisionDepth: oh > 0 ? oh : 36,
             ),
           );
         } else if (rawType.contains('hospital')) {
-          foundBuildings = true;
           worldProps.add(
             WorldProp(
               worldX: centerX,
               worldY: centerY,
               kind: PropKind.hospital,
-              worldWidth: 580,
-              worldHeight: 340,
+              worldWidth: ow > 0 ? ow : 580,
+              worldHeight: oh > 0 ? oh : 340,
+              collisionWidth: ow > 0 ? ow : 36,
+              collisionDepth: oh > 0 ? oh : 36,
             ),
           );
         } else if (rawType.contains('school_small') ||
             rawType.contains('small_school')) {
-          foundBuildings = true;
           worldProps.add(
             WorldProp(
               worldX: centerX,
               worldY: centerY,
               kind: PropKind.schoolSmall,
-              worldWidth: 280,
-              worldHeight: 210,
+              worldWidth: ow > 0 ? ow : 280,
+              worldHeight: oh > 0 ? oh : 210,
+              collisionWidth: ow > 0 ? ow : 36,
+              collisionDepth: oh > 0 ? oh : 36,
             ),
           );
         } else if (rawType.contains('big_school')) {
-          foundBuildings = true;
           worldProps.add(
             WorldProp(
               worldX: centerX,
               worldY: centerY,
               kind: PropKind.school,
-              worldWidth: 340,
-              worldHeight: 390,
+              worldWidth: ow > 0 ? ow : 340,
+              worldHeight: oh > 0 ? oh : 390,
+              collisionWidth: ow > 0 ? ow : 36,
+              collisionDepth: oh > 0 ? oh : 36,
             ),
           );
         } else if (rawType.contains('hotel')) {
-          foundBuildings = true;
           worldProps.add(
             WorldProp(
               worldX: centerX,
               worldY: centerY,
               kind: PropKind.hotel,
-              worldWidth: 360,
-              worldHeight: 520,
+              worldWidth: ow > 0 ? ow : 360,
+              worldHeight: oh > 0 ? oh : 520,
+              collisionWidth: ow > 0 ? ow : 36,
+              collisionDepth: oh > 0 ? oh : 36,
             ),
           );
         } else if (rawType.contains('apartment') ||
             rawType.contains('building')) {
-          foundBuildings = true;
           worldProps.add(
             WorldProp(
               worldX: centerX,
               worldY: centerY,
               kind: PropKind.apartment,
-              worldWidth: 320,
-              worldHeight: 380,
+              worldWidth: ow > 0 ? ow : 320,
+              worldHeight: oh > 0 ? oh : 380,
+              collisionWidth: ow > 0 ? ow : 36,
+              collisionDepth: oh > 0 ? oh : 36,
             ),
           );
-        } else if (rawType.contains('tree')) {
+        } else if (rawType.contains('tree') || rawType.contains('bush')) {
           worldProps.add(
             WorldProp(
               worldX: centerX,
               worldY: centerY,
               kind: PropKind.tree,
-              worldWidth: 140,
-              worldHeight: 180,
+              worldWidth: ow > 0 ? ow : 140,
+              worldHeight: oh > 0 ? oh : 180,
+              tiledGid: propTileGid,
+              collisionWidth: collisionWidthPx != null
+                  ? collisionWidthPx * worldScale
+                  : ow > 0
+                  ? ow
+                  : 36,
+              collisionDepth: collisionDepthPx != null
+                  ? collisionDepthPx * worldScale
+                  : oh > 0
+                  ? oh
+                  : 36,
             ),
           );
         } else if (rawType.startsWith('traffic_light')) {
@@ -446,8 +989,10 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
               worldX: centerX,
               worldY: centerY,
               kind: PropKind.trafficLight,
-              worldWidth: 24,
-              worldHeight: 155,
+              worldWidth: ow > 0 ? ow : 24,
+              worldHeight: oh > 0 ? oh : 155,
+              collisionWidth: ow > 0 ? ow : 36,
+              collisionDepth: oh > 0 ? oh : 36,
               isHorizontalRoad: isHorizontal,
               facingAngle: angle,
             ),
@@ -458,8 +1003,10 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
               worldX: centerX,
               worldY: centerY,
               kind: PropKind.stopSign,
-              worldWidth: 44,
-              worldHeight: 135,
+              worldWidth: ow > 0 ? ow : 44,
+              worldHeight: oh > 0 ? oh : 135,
+              collisionWidth: ow > 0 ? ow : 36,
+              collisionDepth: oh > 0 ? oh : 36,
               facingAngle: _parseTiledFacingAngle(obj, rawType),
             ),
           );
@@ -473,8 +1020,10 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
               worldX: centerX,
               worldY: centerY,
               kind: PropKind.speedLimitSign,
-              worldWidth: 42,
-              worldHeight: 135,
+              worldWidth: ow > 0 ? ow : 42,
+              worldHeight: oh > 0 ? oh : 135,
+              collisionWidth: ow > 0 ? ow : 36,
+              collisionDepth: oh > 0 ? oh : 36,
               facingAngle: _parseTiledFacingAngle(obj, rawType),
               speedLimit: parsedLimit,
             ),
@@ -486,8 +1035,10 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
               worldX: centerX,
               worldY: centerY,
               kind: PropKind.oneWaySign,
-              worldWidth: 52,
-              worldHeight: 135,
+              worldWidth: ow > 0 ? ow : 52,
+              worldHeight: oh > 0 ? oh : 135,
+              collisionWidth: ow > 0 ? ow : 36,
+              collisionDepth: oh > 0 ? oh : 36,
               facingAngle: _parseTiledFacingAngle(obj, rawType),
               oneWayRight: pointsRight,
             ),
@@ -498,8 +1049,10 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
               worldX: centerX,
               worldY: centerY,
               kind: PropKind.noUTurnSign,
-              worldWidth: 42,
-              worldHeight: 135,
+              worldWidth: ow > 0 ? ow : 42,
+              worldHeight: oh > 0 ? oh : 135,
+              collisionWidth: ow > 0 ? ow : 36,
+              collisionDepth: oh > 0 ? oh : 36,
               facingAngle: _parseTiledFacingAngle(obj, rawType),
             ),
           );
@@ -509,8 +1062,10 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
               worldX: centerX,
               worldY: centerY,
               kind: PropKind.schoolZoneSign,
-              worldWidth: 46,
-              worldHeight: 135,
+              worldWidth: ow > 0 ? ow : 46,
+              worldHeight: oh > 0 ? oh : 135,
+              collisionWidth: ow > 0 ? ow : 36,
+              collisionDepth: oh > 0 ? oh : 36,
               facingAngle: _parseTiledFacingAngle(obj, rawType),
             ),
           );
@@ -521,8 +1076,10 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
               worldX: centerX,
               worldY: centerY,
               kind: PropKind.pedestrianCrossingSign,
-              worldWidth: 46,
-              worldHeight: 135,
+              worldWidth: ow > 0 ? ow : 46,
+              worldHeight: oh > 0 ? oh : 135,
+              collisionWidth: ow > 0 ? ow : 36,
+              collisionDepth: oh > 0 ? oh : 36,
               facingAngle: _parseTiledFacingAngle(obj, rawType),
             ),
           );
@@ -542,8 +1099,10 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
             for (final pair in pointsStr.trim().split(' ')) {
               final coords = pair.split(',');
               if (coords.length == 2) {
-                final double px = ox + (double.tryParse(coords[0]) ?? 0);
-                final double py = oy + (double.tryParse(coords[1]) ?? 0);
+                final double px =
+                    ox + (double.tryParse(coords[0]) ?? 0) * worldScale;
+                final double py =
+                    oy + (double.tryParse(coords[1]) ?? 0) * worldScale;
                 if (px < minX) minX = px;
                 if (py < minY) minY = py;
                 if (px > maxX) maxX = px;
@@ -591,140 +1150,61 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
             ),
           );
         }
-
-      }
-    }
-    return foundBuildings;
-  }
-
-  // It automatically generates buildings and trees if no custom buildings are found in Tiled
-  void _autoPopulateBuildingsAndTrees() {
-    final rand = Random(42);
-    for (int r = 5; r < mapRows - 5; r += 7) {
-      for (int c = 5; c < mapCols - 5; c += 7) {
-        bool clearGrass = true;
-        for (int dr = -2; dr <= 2; dr++) {
-          for (int dc = -2; dc <= 2; dc++) {
-            if (worldGrid[r + dr][c + dc] != TileType.grass) {
-              clearGrass = false;
-              break;
-            }
-          }
-          if (!clearGrass) break;
-        }
-        if (!clearGrass) continue;
-        final double wx = c * tileSize + tileSize * 0.5;
-        final double wy = r * tileSize + tileSize * 0.5;
-        final int roll = rand.nextInt(13);
-        if (roll < 3) {
-          worldProps.add(
-            WorldProp(
-              worldX: wx,
-              worldY: wy,
-              kind: PropKind.house,
-              worldWidth: 260,
-              worldHeight: 220,
-            ),
-          );
-        } else if (roll < 5) {
-          worldProps.add(
-            WorldProp(
-              worldX: wx,
-              worldY: wy,
-              kind: PropKind.shop,
-              worldWidth: 300,
-              worldHeight: 210,
-            ),
-          );
-        } else if (roll == 5) {
-          worldProps.add(
-            WorldProp(
-              worldX: wx,
-              worldY: wy,
-              kind: PropKind.hospital,
-              worldWidth: 580,
-              worldHeight: 340,
-            ),
-          );
-        } else if (roll == 6) {
-          worldProps.add(
-            WorldProp(
-              worldX: wx,
-              worldY: wy,
-              kind: PropKind.school,
-              worldWidth: 340,
-              worldHeight: 390,
-            ),
-          );
-        } else if (roll == 7) {
-          worldProps.add(
-            WorldProp(
-              worldX: wx,
-              worldY: wy,
-              kind: PropKind.schoolSmall,
-              worldWidth: 280,
-              worldHeight: 210,
-            ),
-          );
-        } else if (roll == 8) {
-          worldProps.add(
-            WorldProp(
-              worldX: wx,
-              worldY: wy,
-              kind: PropKind.hotel,
-              worldWidth: 360,
-              worldHeight: 520,
-            ),
-          );
-        } else if (roll == 9) {
-          worldProps.add(
-            WorldProp(
-              worldX: wx,
-              worldY: wy,
-              kind: PropKind.apartment,
-              worldWidth: 320,
-              worldHeight: 380,
-            ),
-          );
-        } else {
-          worldProps.add(
-            WorldProp(
-              worldX: wx,
-              worldY: wy,
-              kind: PropKind.tree,
-              worldWidth: 140,
-              worldHeight: 180,
-            ),
-          );
+        if (propTileGid != null && worldProps.length > propCountBefore) {
+          worldProps.last.tiledGid = propTileGid;
         }
       }
     }
   }
 
-  // Maps Tiled GID to TileType
-  TileType _mapTileGidToType(int localId) {
+  TileType _mapGroundTileGidToType(int localId) {
+    return localId == 5 ? TileType.sidewalk : TileType.grass;
+  }
+
+  TileType _mapRoadTileGidToType(int localId) {
+    return localId == 5 ? TileType.sidewalk : TileType.asphalt;
+  }
+
+  TileType? _mapMarkingTileGidToType(int localId) {
     switch (localId) {
-      case 1:
-        return TileType.grass;
-      case 2:
-      case 5:
-        return TileType.asphalt;
-      case 3:
-        return TileType.centerLineV;
-      case 4:
-        return TileType.centerLineH;
-      case 6:
-        return TileType.crosswalkV;
-      case 7:
-        return TileType.sidewalk;
-      case 8:
-      case 9:
+      case 32:
+        return TileType.laneLineH;
+      case 33:
         return TileType.laneLineV;
-      case 10:
-      case 11:
+      case 34:
+      case 36:
+        return TileType.centerLineH;
+      case 35:
+        return TileType.centerLineV;
+      case 40:
+        return TileType.crosswalkH;
+      case 41:
+        return TileType.crosswalkV;
+      case 42:
+        return TileType.laneLineV;
+      case 43:
         return TileType.laneLineH;
       default:
-        return TileType.grass;
+        return null;
+    }
+  }
+
+  TileType _transposeTileType(TileType type) {
+    switch (type) {
+      case TileType.centerLineH:
+        return TileType.centerLineV;
+      case TileType.centerLineV:
+        return TileType.centerLineH;
+      case TileType.laneLineH:
+        return TileType.laneLineV;
+      case TileType.laneLineV:
+        return TileType.laneLineH;
+      case TileType.crosswalkH:
+        return TileType.crosswalkV;
+      case TileType.crosswalkV:
+        return TileType.crosswalkH;
+      default:
+        return type;
     }
   }
 
@@ -757,6 +1237,7 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
       safeDt,
       getTileAtWorld: getTileAtWorld,
       signalTimer: _signalTimer,
+      worldProps: worldProps,
     );
     playerCar.update(
       safeDt,
@@ -823,6 +1304,7 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
       isOffRoad: isOffRoad,
       worldProps: worldProps,
       propSprites: _propSprites,
+      buildingSprites: _buildingSprites,
       npcManager: _npcManager,
       trafficManager: _trafficManager,
       scoringSystem: scoringSystem,
@@ -832,6 +1314,7 @@ class LTODrivingSim extends PositionComponent with KeyboardHandler {
       mapRows: mapRows,
       tileSize: tileSize,
       texTileSize: texTileSize,
+      tiledTileSprites: _tiledTileSprites,
     );
   }
 }

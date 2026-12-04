@@ -36,6 +36,7 @@ dependencies:
   sqflite_common_ffi: ^2.3.4
   path: ^1.9.0
   shared_preferences: ^2.3.3
+  xml: ^6.6.1
 
 
   # The following adds the Cupertino Icons font to your application.
@@ -60,6 +61,7 @@ dev_dependencies:
 flutter:
   assets:
     - assets/tiles/
+    - assets/tiles/objects/
   
 
   # The following line ensures that the Material Icons font is

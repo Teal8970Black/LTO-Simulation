@@ -17,6 +17,28 @@ import '../coponents/school_zone.dart';
 import '../coponents/pedestrian_crossing.dart';
 import '../coponents/scoring_system.dart';
 import '../coponents/scenarios.dart';
+import '../structures/buildings.dart';
+import '../structures/traffic_signs.dart';
+
+enum _RenderItemType { prop, pedestrian, vehicle }
+
+class _RenderItem {
+  final double distance;
+  final double x;
+  final double y;
+  final double scale;
+  final _RenderItemType type;
+  final Object data;
+
+  const _RenderItem({
+    required this.distance,
+    required this.x,
+    required this.y,
+    required this.scale,
+    required this.type,
+    required this.data,
+  });
+}
 
 class GameRenderer {
   // this sets up the camera perspective which helps for making it pseudo-3d
@@ -28,148 +50,72 @@ class GameRenderer {
   static const double miniMapSize = 150.0;
 
   ui.Image? _worldTexture;
+  Paint? _worldTexturePaint;
   ui.Picture? _miniMapPicture;
 
-  // Bakes the ground texture for Mode 7 rendering
+  // Bakes the Tiled layers at the source tile resolution for Mode 7 rendering.
   Future<void> bakeWorldTexture({
-    required List<List<TileType>> worldGrid,
     required int mapRows,
     required int mapCols,
     required double texTileSize,
+    required Map<String, List<int>> tileLayers,
+    required Map<int, TiledTileSprite> tileSprites,
   }) async {
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
-    final paint = Paint()..isAntiAlias = false;
+    final Paint paint = Paint()
+      ..isAntiAlias = false
+      ..filterQuality = FilterQuality.none;
+    final int cellCount = mapRows * mapCols;
+    canvas.drawRect(
+      Rect.fromLTWH(0, 0, mapCols * texTileSize, mapRows * texTileSize),
+      Paint()..color = const Color(0xFF2DAA2D),
+    );
 
-    for (int r = 0; r < mapRows; r++) {
-      for (int c = 0; c < mapCols; c++) {
-        final double x = c * texTileSize;
-        final double y = r * texTileSize;
-        final bool alt = ((c + r) & 1) == 0;
-        final TileType tile = worldGrid[r][c];
+    for (final List<int> layer in tileLayers.values) {
+      if (layer.length != cellCount) {
+        throw FormatException(
+          'Tiled layer has ${layer.length} cells; expected $cellCount.',
+        );
+      }
+      for (int i = 0; i < cellCount; i++) {
+        final int gid = layer[i];
+        final int tileGid = gid & 0x1FFFFFFF;
+        if (tileGid == 0) continue;
 
-        switch (tile) {
-          case TileType.grass:
-            paint.color = alt
-                ? const Color(0xFF32CD32)
-                : const Color(0xFF2DAA2D);
-            canvas.drawRect(
-              Rect.fromLTWH(x, y, texTileSize, texTileSize),
-              paint,
-            );
-            break;
-          case TileType.sidewalk:
-            paint.color = alt
-                ? const Color(0xFFD8D8D8)
-                : const Color(0xFFC8C8C8);
-            canvas.drawRect(
-              Rect.fromLTWH(x, y, texTileSize, texTileSize),
-              paint,
-            );
-            paint.color = const Color(0xFF9E9E9E);
-            canvas.drawRect(Rect.fromLTWH(x, y, texTileSize, 2), paint);
-            break;
-          case TileType.asphalt:
-          case TileType.intersection:
-            paint.color = alt
-                ? const Color(0xFF565656)
-                : const Color(0xFF5C5C5C);
-            canvas.drawRect(
-              Rect.fromLTWH(x, y, texTileSize, texTileSize),
-              paint,
-            );
-            break;
-          case TileType.centerLineH:
-            paint.color = const Color(0xFF585858);
-            canvas.drawRect(
-              Rect.fromLTWH(x, y, texTileSize, texTileSize),
-              paint,
-            );
-            paint.color = const Color(0xFFFFD54F);
-            canvas.drawRect(
-              Rect.fromLTWH(x, y + texTileSize * 0.46, texTileSize, 3.0),
-              paint,
-            );
-            break;
-          case TileType.centerLineV:
-            paint.color = const Color(0xFF585858);
-            canvas.drawRect(
-              Rect.fromLTWH(x, y, texTileSize, texTileSize),
-              paint,
-            );
-            paint.color = const Color(0xFFFFD54F);
-            canvas.drawRect(
-              Rect.fromLTWH(x + texTileSize * 0.46, y, 3.0, texTileSize),
-              paint,
-            );
-            break;
-          case TileType.crosswalkH:
-            paint.color = const Color(0xFF585858);
-            canvas.drawRect(
-              Rect.fromLTWH(x, y, texTileSize, texTileSize),
-              paint,
-            );
-            paint.color = Colors.white;
-            canvas.drawRect(
-              Rect.fromLTWH(x + 6, y + 2, 6, texTileSize - 4),
-              paint,
-            );
-            canvas.drawRect(
-              Rect.fromLTWH(x + 20, y + 2, 6, texTileSize - 4),
-              paint,
-            );
-            break;
-          case TileType.crosswalkV:
-            paint.color = const Color(0xFF585858);
-            canvas.drawRect(
-              Rect.fromLTWH(x, y, texTileSize, texTileSize),
-              paint,
-            );
-            paint.color = Colors.white;
-            canvas.drawRect(
-              Rect.fromLTWH(x + 2, y + 6, texTileSize - 4, 6),
-              paint,
-            );
-            canvas.drawRect(
-              Rect.fromLTWH(x + 2, y + 20, texTileSize - 4, 6),
-              paint,
-            );
-            break;
-          case TileType.laneLineH:
-            paint.color = const Color(0xFF585858);
-            canvas.drawRect(
-              Rect.fromLTWH(x, y, texTileSize, texTileSize),
-              paint,
-            );
-            paint.color = Colors.white;
-            canvas.drawRect(
-              Rect.fromLTWH(
-                x + 4,
-                y + texTileSize * 0.47,
-                texTileSize - 8,
-                2.5,
-              ),
-              paint,
-            );
-            break;
-          case TileType.laneLineV:
-            paint.color = const Color(0xFF585858);
-            canvas.drawRect(
-              Rect.fromLTWH(x, y, texTileSize, texTileSize),
-              paint,
-            );
-            paint.color = Colors.white;
-            canvas.drawRect(
-              Rect.fromLTWH(
-                x + texTileSize * 0.47,
-                y + 4,
-                2.5,
-                texTileSize - 8,
-              ),
-              paint,
-            );
-            break;
+        final TiledTileSprite? sprite = tileSprites[tileGid];
+        if (sprite == null) {
+          throw FormatException('No image found for Tiled GID $tileGid.');
         }
+
+        final double x = (i % mapCols) * texTileSize;
+        final double y = (i ~/ mapCols) * texTileSize;
+        final Rect dest = Rect.fromLTWH(x, y, texTileSize, texTileSize);
+        final bool flipHorizontal = (gid & 0x80000000) != 0;
+        final bool flipVertical = (gid & 0x40000000) != 0;
+        final bool flipDiagonal = (gid & 0x20000000) != 0;
+        if (!flipHorizontal && !flipVertical && !flipDiagonal) {
+          canvas.drawImageRect(sprite.image, sprite.sourceRect, dest, paint);
+          continue;
+        }
+
+        canvas.save();
+        canvas.translate(x + texTileSize * 0.5, y + texTileSize * 0.5);
+        if (flipDiagonal) {
+          canvas.rotate(pi / 2);
+        }
+        canvas.scale(flipHorizontal ? -1 : 1, flipVertical ? -1 : 1);
+        canvas.drawImageRect(
+          sprite.image,
+          sprite.sourceRect,
+          Rect.fromCenter(
+            center: Offset.zero,
+            width: texTileSize,
+            height: texTileSize,
+          ),
+          paint,
+        );
+        canvas.restore();
       }
     }
 
@@ -178,6 +124,14 @@ class GameRenderer {
       (mapCols * texTileSize).toInt(),
       (mapRows * texTileSize).toInt(),
     );
+    _worldTexturePaint = Paint()
+      ..filterQuality = FilterQuality.none
+      ..shader = ImageShader(
+        _worldTexture!,
+        TileMode.decal,
+        TileMode.decal,
+        Float64List.fromList([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]),
+      );
   }
 
   // Bakes the top-right minimap (excluding trees, lights, and road signs)
@@ -216,6 +170,7 @@ class GameRenderer {
           prop.kind != PropKind.noUTurnSign &&
           prop.kind != PropKind.schoolZoneSign &&
           prop.kind != PropKind.pedestrianCrossingSign &&
+          prop.kind != PropKind.roadSign &&
           prop.kind != PropKind.tree) {
         final double mx = (prop.worldX / (mapCols * tileSize)) * miniMapSize;
         final double my = (prop.worldY / (mapRows * tileSize)) * miniMapSize;
@@ -238,6 +193,8 @@ class GameRenderer {
     required bool isOffRoad,
     required List<WorldProp> worldProps,
     required Map<PropKind, ui.Image> propSprites,
+    required Map<BuildingKind, BuildingSprite> buildingSprites,
+    required Map<int, TiledTileSprite> tiledTileSprites,
     required NpcManager npcManager,
     required NpcTrafficManager trafficManager,
     required ScoringSystem scoringSystem,
@@ -264,6 +221,8 @@ class GameRenderer {
       playerCar: playerCar,
       worldProps: worldProps,
       propSprites: propSprites,
+      buildingSprites: buildingSprites,
+      tiledTileSprites: tiledTileSprites,
       npcManager: npcManager,
       trafficManager: trafficManager,
       signalTimer: signalTimer,
@@ -295,7 +254,6 @@ class GameRenderer {
     );
   }
 
-
   void drawSky(Canvas canvas, double width, double height) {
     final skyPaint = Paint()..color = const Color(0xFF65B8FF);
     canvas.drawRect(Rect.fromLTWH(0, 0, width, height * horizon), skyPaint);
@@ -309,9 +267,13 @@ class GameRenderer {
     required double tileSize,
     required double texTileSize,
   }) {
-    if (_worldTexture == null) return;
+    if (_worldTexture == null || _worldTexturePaint == null) return;
     final double horizonY = height * horizon;
     final double groundHeight = height - horizonY;
+    canvas.drawRect(
+      Rect.fromLTWH(0, horizonY, width, groundHeight),
+      Paint()..color = const Color(0xFF2DAA2D),
+    );
     const double camFollowDist = 36.0;
     final double camX = playerCar.x - cos(playerCar.angle) * camFollowDist;
     final double camY = playerCar.y - sin(playerCar.angle) * camFollowDist;
@@ -379,15 +341,7 @@ class GameRenderer {
       textureCoordinates: texCoords,
       indices: indices,
     );
-    final paint = Paint()
-      ..shader = ImageShader(
-        _worldTexture!,
-        TileMode.clamp,
-        TileMode.clamp,
-        Float64List.fromList([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]),
-        filterQuality: FilterQuality.medium,
-      );
-    canvas.drawVertices(vertices, BlendMode.srcOver, paint);
+    canvas.drawVertices(vertices, BlendMode.srcOver, _worldTexturePaint!);
   }
 
   void drawWorldObjects25D(
@@ -397,6 +351,8 @@ class GameRenderer {
     required PlayerCar playerCar,
     required List worldProps,
     required Map<PropKind, ui.Image> propSprites,
+    required Map<BuildingKind, BuildingSprite> buildingSprites,
+    required Map<int, TiledTileSprite> tiledTileSprites,
     required NpcManager npcManager,
     required NpcTrafficManager trafficManager,
     required double signalTimer,
@@ -407,7 +363,7 @@ class GameRenderer {
     final double camY = playerCar.y - sin(playerCar.angle) * camFollowDist;
     final double cosA = cos(playerCar.angle);
     final double sinA = sin(playerCar.angle);
-    final List<Map<String, dynamic>> renderList = [];
+    final List<_RenderItem> renderList = [];
     for (final prop in worldProps) {
       final double dx = prop.worldX - camX;
       final double dy = prop.worldY - camY;
@@ -421,14 +377,16 @@ class GameRenderer {
         final double scale = focalLength / forwardDist;
         final double drawW = prop.worldWidth * scale;
         if (screenX + drawW > -150 && screenX - drawW < width + 150) {
-          renderList.add({
-            'dist': forwardDist,
-            'x': screenX,
-            'y': screenY,
-            'scale': scale,
-            'type': 'prop',
-            'data': prop,
-          });
+          renderList.add(
+            _RenderItem(
+              distance: forwardDist,
+              x: screenX,
+              y: screenY,
+              scale: scale,
+              type: _RenderItemType.prop,
+              data: prop,
+            ),
+          );
         }
       }
     }
@@ -444,14 +402,16 @@ class GameRenderer {
             (width * 0.5) + (lateralDist * focalLength) / forwardDist;
         final double scale = focalLength / forwardDist;
         if (screenX > -80 && screenX < width + 80) {
-          renderList.add({
-            'dist': forwardDist,
-            'x': screenX,
-            'y': screenY,
-            'scale': scale,
-            'type': 'npc',
-            'data': npc,
-          });
+          renderList.add(
+            _RenderItem(
+              distance: forwardDist,
+              x: screenX,
+              y: screenY,
+              scale: scale,
+              type: _RenderItemType.pedestrian,
+              data: npc,
+            ),
+          );
         }
       }
     }
@@ -467,44 +427,95 @@ class GameRenderer {
             (width * 0.5) + (lateralDist * focalLength) / forwardDist;
         final double scale = focalLength / forwardDist;
         if (screenX > -120 && screenX < width + 120) {
-          renderList.add({
-            'dist': forwardDist,
-            'x': screenX,
-            'y': screenY,
-            'scale': scale,
-            'type': 'car',
-            'data': car,
-          });
+          renderList.add(
+            _RenderItem(
+              distance: forwardDist,
+              x: screenX,
+              y: screenY,
+              scale: scale,
+              type: _RenderItemType.vehicle,
+              data: car,
+            ),
+          );
         }
       }
     }
-    renderList.sort(
-      (a, b) => (b['dist'] as double).compareTo(a['dist'] as double),
-    );
+    renderList.sort((a, b) => b.distance.compareTo(a.distance));
     for (final item in renderList) {
-      final double x = item['x'];
-      final double baseY = item['y'];
-      final double scale = item['scale'];
-      if (item['type'] == 'npc') {
+      final double x = item.x;
+      final double baseY = item.y;
+      final double scale = item.scale;
+      if (item.type == _RenderItemType.pedestrian) {
         npcManager.drawSingleNpc(
           canvas,
-          npc: item['data'] as PedestrianNpc,
+          npc: item.data as PedestrianNpc,
           x: x,
           baseY: baseY,
           scale: scale,
         );
-      } else if (item['type'] == 'car') {
+      } else if (item.type == _RenderItemType.vehicle) {
         trafficManager.drawSingleVehicle(
           canvas,
-          vehicle: item['data'] as NpcVehicle,
+          vehicle: item.data as NpcVehicle,
           x: x,
           baseY: baseY,
           scale: scale,
           playerAngle: playerCar.angle,
         );
       } else {
-        final WorldProp prop = item['data'];
-        if (prop.kind == PropKind.trafficLight) {
+        final WorldProp prop = item.data as WorldProp;
+        final TiledTileSprite? tiledSprite = prop.tiledGid == null
+            ? null
+            : tiledTileSprites[prop.tiledGid];
+        if (prop.kind == PropKind.roadSign &&
+            prop.signName != null &&
+            tiledSprite != null) {
+          SignSpriteSheet.drawSign(
+            canvas,
+            signName: prop.signName!,
+            x: x,
+            baseY: baseY,
+            scale: scale,
+            tileImage: tiledSprite.image,
+            tileSourceRect: tiledSprite.sourceRect,
+          );
+        } else if (tiledSprite != null) {
+          final double drawW = prop.worldWidth * scale;
+          final double drawH = prop.worldHeight * scale;
+          final Rect dstRect = Rect.fromLTWH(
+            x - drawW * 0.5,
+            baseY - drawH,
+            drawW,
+            drawH,
+          );
+          canvas.drawImageRect(
+            tiledSprite.image,
+            tiledSprite.sourceRect,
+            dstRect,
+            Paint()..filterQuality = FilterQuality.none,
+          );
+        } else if (prop.buildingKind != null) {
+          final BuildingSprite? bSprite = buildingSprites[prop.buildingKind!];
+          if (bSprite != null) {
+            final double drawW = prop.worldWidth * scale;
+            final double drawH = prop.worldHeight * scale;
+            final Rect dstRect = Rect.fromLTWH(
+              x - drawW * 0.5,
+              baseY - drawH,
+              drawW,
+              drawH,
+            );
+            canvas.drawImageRect(bSprite.image, bSprite.src, dstRect, Paint());
+          }
+        } else if (prop.kind == PropKind.roadSign && prop.signName != null) {
+          SignSpriteSheet.drawSign(
+            canvas,
+            signName: prop.signName!,
+            x: x,
+            baseY: baseY,
+            scale: scale,
+          );
+        } else if (prop.kind == PropKind.trafficLight) {
           final LightColor activeColor = TrafficLightSystem.getActiveSignal(
             signalTimer,
             isHorizontalRoad: prop.isHorizontalRoad,

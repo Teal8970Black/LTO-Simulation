@@ -1,5 +1,6 @@
 import 'dart:math';
 import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 
 import '../game/driving_game.dart';
@@ -26,6 +27,7 @@ class PedestrianNpc {
 class NpcManager {
   final List<PedestrianNpc> npcs = [];
   final List<List<ui.Image>> _npcSprites = [];
+  final Random _rand = Random();
 
   /// Pre-renders 4 colorful pedestrian outfits with 2 walking frames each
   Future<void> bakeWalkingSprites() async {
@@ -137,6 +139,7 @@ class NpcManager {
     required int mapCols,
     required double tileSize,
     required int count,
+    required List<WorldProp> worldProps,
   }) {
     npcs.clear();
     if (_npcSprites.isEmpty) return;
@@ -146,7 +149,20 @@ class NpcManager {
     for (int r = 2; r < mapRows - 2; r++) {
       for (int c = 2; c < mapCols - 2; c++) {
         if (worldGrid[r][c] == TileType.sidewalk) {
-          sidewalkTiles.add(Point(c, r));
+          final Offset spawnPoint = Offset(
+            c * tileSize + tileSize * 0.5,
+            r * tileSize + tileSize * 0.5,
+          );
+          final Rect pedestrianRect = Rect.fromCenter(
+            center: spawnPoint,
+            width: 18,
+            height: 18,
+          );
+          final bool blocked = worldProps.any(
+            (prop) =>
+                prop.hasCollision && pedestrianRect.overlaps(prop.collisionRect),
+          );
+          if (!blocked) sidewalkTiles.add(Point(c, r));
         }
       }
     }
@@ -173,8 +189,20 @@ class NpcManager {
     double dt, {
     required TileType Function(double wx, double wy) getTileAtWorld,
     required double signalTimer,
+    required List<WorldProp> worldProps,
   }) {
-    final rand = Random();
+    bool isBlocked(double x, double y) {
+      final Rect pedestrianRect = Rect.fromCenter(
+        center: Offset(x, y),
+        width: 18,
+        height: 18,
+      );
+      return worldProps.any(
+        (prop) =>
+            prop.hasCollision && pedestrianRect.overlaps(prop.collisionRect),
+      );
+    }
+
     for (final npc in npcs) {
       final double lookAheadX = npc.worldX + cos(npc.angle) * 26.0;
       final double lookAheadY = npc.worldY + sin(npc.angle) * 26.0;
@@ -186,7 +214,8 @@ class NpcManager {
           currentTile == TileType.crosswalkH ||
           currentTile == TileType.crosswalkV;
       final bool nextIsWalkable =
-          nextTile == TileType.sidewalk || nextIsCrosswalk;
+          (nextTile == TileType.sidewalk || nextIsCrosswalk) &&
+          !isBlocked(lookAheadX, lookAheadY);
 
       // Walking North/South crosses a Horizontal road; walking East/West crosses a Vertical road
       final bool crossingHorizontalRoad =
@@ -203,20 +232,24 @@ class NpcManager {
         continue;
       }
 
-      if (!nextIsWalkable || (!currentIsCrosswalk && rand.nextDouble() < 0.004)) {
-        final candidates = [
-          npc.angle + pi / 2,
-          npc.angle - pi / 2,
-          npc.angle + pi,
-        ]..shuffle(rand);
+      if (!nextIsWalkable ||
+          (!currentIsCrosswalk && _rand.nextDouble() < 0.004)) {
+        final int firstCandidate = _rand.nextInt(3);
         bool turned = false;
-        for (final candAngle in candidates) {
+        for (int i = 0; i < 3; i++) {
+          final int candidate = (firstCandidate + i) % 3;
+          final double candAngle = candidate == 0
+              ? npc.angle + pi / 2
+              : candidate == 1
+              ? npc.angle - pi / 2
+              : npc.angle + pi;
           final double testX = npc.worldX + cos(candAngle) * 28.0;
           final double testY = npc.worldY + sin(candAngle) * 28.0;
           final TileType t = getTileAtWorld(testX, testY);
-          if (t == TileType.sidewalk ||
-              t == TileType.crosswalkH ||
-              t == TileType.crosswalkV) {
+          if ((t == TileType.sidewalk ||
+                  t == TileType.crosswalkH ||
+                  t == TileType.crosswalkV) &&
+              !isBlocked(testX, testY)) {
             npc.angle = candAngle;
             turned = true;
             break;
@@ -235,7 +268,6 @@ class NpcManager {
       }
     }
   }
-
 
   /// Draws a single 2.5D projected pedestrian NPC
   void drawSingleNpc(

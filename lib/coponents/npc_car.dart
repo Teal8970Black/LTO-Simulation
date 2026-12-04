@@ -754,6 +754,7 @@ class NpcTrafficManager {
     required double tileSize,
     required double playerX,
     required double playerY,
+    required List<WorldProp> worldProps,
     List roadZones = const [],
     int count = 35,
   }) {
@@ -803,6 +804,7 @@ class NpcTrafficManager {
       if (vehicles.length >= count) break;
       final double sx = s['x'];
       final double sy = s['y'];
+      if (_collidesWithWorldProp(sx, sy, worldProps)) continue;
       if (vehicles.any((v) => hypot(v.worldX - sx, v.worldY - sy) < 260)) {
         continue;
       }
@@ -828,7 +830,7 @@ class NpcTrafficManager {
     required int mapCols,
     required double tileSize,
     required TileType Function(double wx, double wy) getTileAtWorld,
-    required List worldProps,
+    required List<WorldProp> worldProps,
     required Map<String, Rect> scenarioZones,
     required double signalTimer,
     required double playerX,
@@ -1235,10 +1237,12 @@ class NpcTrafficManager {
           finalY = laneAligned.dy;
         }
       }
-      if (_isDrivableRoad(getTileAtWorld(finalX, finalY))) {
+      if (_isDrivableRoad(getTileAtWorld(finalX, finalY)) &&
+          !_collidesWithWorldProp(finalX, finalY, worldProps)) {
         v.worldX = finalX;
         v.worldY = finalY;
-      } else if (_isDrivableRoad(getTileAtWorld(nextX, nextY))) {
+      } else if (_isDrivableRoad(getTileAtWorld(nextX, nextY)) &&
+          !_collidesWithWorldProp(nextX, nextY, worldProps)) {
         v.worldX = nextX;
         v.worldY = nextY;
       } else {
@@ -1250,13 +1254,30 @@ class NpcTrafficManager {
           mapCols: mapCols,
           tileSize: tileSize,
         );
-        if (safeRoad != null) {
+        if (safeRoad != null &&
+            !_collidesWithWorldProp(safeRoad.dx, safeRoad.dy, worldProps)) {
           v.worldX = safeRoad.dx;
           v.worldY = safeRoad.dy;
         }
         v.angle = _snapToCardinal(v.angle + pi / 2);
       }
     }
+  }
+
+  bool _collidesWithWorldProp(
+    double x,
+    double y,
+    List<WorldProp> worldProps,
+  ) {
+    final Rect vehicleRect = Rect.fromCenter(
+      center: Offset(x, y),
+      width: 32,
+      height: 32,
+    );
+    return worldProps.any(
+      (prop) =>
+          prop.hasCollision && vehicleRect.overlaps(prop.collisionRect),
+    );
   }
 
   double _snapToCardinal(double angle) {

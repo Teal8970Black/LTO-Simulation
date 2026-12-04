@@ -117,7 +117,7 @@ class PlayerCar {
         t == TileType.crosswalkV;
   }
 
-  /// Places the car onto the road nearest to the bottom-right corner of the map
+  /// Places the car on the outermost drivable road tile.
   void spawnOnRoad({
     required List<List<TileType>> worldGrid,
     required int mapRows,
@@ -127,20 +127,19 @@ class PlayerCar {
     for (int r = mapRows - 1; r >= 0; r--) {
       for (int c = mapCols - 1; c >= 0; c--) {
         if (_isRoadTile(worldGrid[r][c])) {
-          final int spawnCol = max(0, c - 1);
-          final int spawnRow = max(0, r - 1);
+          x = c * tileSize + tileSize * 0.5;
+          y = r * tileSize + tileSize * 0.5;
 
-          x = spawnCol * tileSize + (tileSize / 2);
-          y = spawnRow * tileSize + (tileSize / 2);
-
-          if (spawnRow - 3 >= 0 &&
-              _isRoadTile(worldGrid[spawnRow - 3][spawnCol])) {
+          if (r > 0 && _isRoadTile(worldGrid[r - 1][c])) {
             angle = -pi / 2;
-          } else if (spawnCol - 3 >= 0 &&
-              _isRoadTile(worldGrid[spawnRow][spawnCol - 3])) {
+          } else if (c > 0 && _isRoadTile(worldGrid[r][c - 1])) {
             angle = pi;
+          } else if (r + 1 < mapRows && _isRoadTile(worldGrid[r + 1][c])) {
+            angle = pi / 2;
+          } else if (c + 1 < mapCols && _isRoadTile(worldGrid[r][c + 1])) {
+            angle = 0;
           } else {
-            angle = -pi / 2;
+            continue;
           }
 
           speed = 0.0;
@@ -229,31 +228,24 @@ class PlayerCar {
       }
     }
 
-    // Predict next position and check solid structure collisions
+    // Predict next position and check solid structure, tree, and sign collisions.
     final double nextX = x + cos(angle) * speed * dt;
     final double nextY = y + sin(angle) * speed * dt;
 
-    bool hitBuilding = false;
+    final Rect nextCarRect = Rect.fromCenter(
+      center: Offset(nextX, nextY),
+      width: 32.0,
+      height: 32.0,
+    );
+    bool hitObstacle = false;
     for (final prop in worldProps) {
-      if (prop.kind != PropKind.trafficLight &&
-          prop.kind != PropKind.stopSign &&
-          prop.kind != PropKind.speedLimitSign &&
-          prop.kind != PropKind.oneWaySign &&
-          prop.kind != PropKind.noUTurnSign &&
-          prop.kind != PropKind.schoolZoneSign &&
-          prop.kind != PropKind.pedestrianCrossingSign &&
-          prop.kind != PropKind.tree) {
-        final double dx = nextX - prop.worldX;
-        final double dy = nextY - prop.worldY;
-        if (dx.abs() < prop.worldWidth * 0.35 &&
-            dy.abs() < prop.worldWidth * 0.35) {
-          hitBuilding = true;
-          break;
-        }
+      if (prop.hasCollision && nextCarRect.overlaps(prop.collisionRect)) {
+        hitObstacle = true;
+        break;
       }
     }
 
-    if (hitBuilding) {
+    if (hitObstacle) {
       speed = -speed * 0.35;
     } else {
       x = nextX.clamp(0, (mapCols - 1) * tileSize);
